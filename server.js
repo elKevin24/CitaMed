@@ -16,11 +16,19 @@ const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
 const ADMIN_EMAIL = 'kevcordon5@gmail.com';
 const ALLOWED_STATUSES = new Set(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada']);
 const ALLOWED_RECURRENCES = new Set(['unica', 'semanal', 'quincenal', 'mensual']);
+const ALLOWED_CHANNELS = new Set(['web', 'llamada', 'whatsapp', 'presencial']);
 const DATE_RE = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
 const TIME_RE = /^[0-9]{2}:[0-9]{2}$/;
 const SLUG_RE = /^[a-z0-9-]{2,50}$/;
 const SLOT_ID_RE = /^[a-z0-9-]+_20[0-9]{2}-[0-9]{2}-[0-9]{2}_[0-9]{4}$/;
 const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+const DEFAULT_CLINIC_SETTINGS = {
+  clinicName: 'Consultorio CitaMed',
+  clinicPhone: '',
+  whatsappPhone: '',
+  address: '',
+};
 
 const DEFAULT_SPECIALTIES = [
   {
@@ -300,6 +308,11 @@ app.post('/api/appointments', requireAuth, async (req, res) => {
     const patientPhone = sanitizeText(req.body?.patientPhone, 30);
     const reason = sanitizeText(req.body?.reason, 300);
     const adminNotes = onBehalfOf ? sanitizeText(req.body?.adminNotes, 300) : '';
+    const bookingChannel = onBehalfOf
+      ? ALLOWED_CHANNELS.has(req.body?.bookingChannel)
+        ? req.body.bookingChannel
+        : 'llamada'
+      : 'web';
     const recurrence = ALLOWED_RECURRENCES.has(req.body?.recurrence) ? req.body.recurrence : 'unica';
     const rawOccurrences = Number(req.body?.occurrences ?? 1);
     const occurrences = recurrence === 'unica' ? 1 : Math.max(2, Math.min(12, Math.floor(rawOccurrences || 2)));
@@ -317,8 +330,14 @@ app.post('/api/appointments', requireAuth, async (req, res) => {
     if (patientName.length < 2) {
       return res.status(400).json({ error: 'Ingresa el nombre completo del paciente.' });
     }
-    if (!patientEmail || !EMAIL_RE.test(patientEmail)) {
-      return res.status(400).json({ error: 'Ingresa un correo electrónico válido para el paciente.' });
+    if (!onBehalfOf && (!patientEmail || !EMAIL_RE.test(patientEmail))) {
+      return res.status(400).json({ error: 'Tu cuenta de Google debe tener un correo válido.' });
+    }
+    if (onBehalfOf && patientEmail && !EMAIL_RE.test(patientEmail)) {
+      return res.status(400).json({ error: 'El correo electrónico ingresado no es válido (puedes dejarlo vacío si el paciente llamó por teléfono).' });
+    }
+    if (onBehalfOf && !patientEmail && patientPhone.length < 6) {
+      return res.status(400).json({ error: 'Ingresa al menos un teléfono o correo del paciente para poder confirmarle su cita.' });
     }
     if (reason.length < 3) {
       return res.status(400).json({ error: 'Indica brevemente el motivo de la consulta.' });
@@ -399,6 +418,7 @@ app.post('/api/appointments', requireAuth, async (req, res) => {
           status: initialStatus,
           adminNotes,
           bookedByRole: onBehalfOf ? 'recepcion' : 'paciente',
+          bookingChannel,
           bookedByEmail: req.user.email,
           recurrence: totalCreated > 1 ? recurrence : 'unica',
           seriesId: totalCreated > 1 ? seriesId : '',
@@ -617,6 +637,8 @@ app.patch('/api/appointments/:id/reschedule', requireAuth, async (req, res) => {
         });
 
         const rescheduledFrom = `${m.oldData.date} ${m.oldData.time}`;
+        const nextStatus =
+          req.user.isAdmin || req.user.isStaff ? m.oldData.status : 'pendiente';
         const patch = {
           specialtyId: spec.id,
           specialtyName: spec.name,
@@ -624,6 +646,7 @@ app.patch('/api/appointments/:id/reschedule', requireAuth, async (req, res) => {
           date: m.movedDate,
           time: newTime,
           slotId: m.newSlotId,
+          status: nextStatus,
           rescheduledFrom,
           updatedAt: nowIso,
         };
@@ -1007,6 +1030,34 @@ app.delete('/api/admin/staff/:email', requireAuth, requireAdmin, async (req, res
   } catch (err) {
     console.error('Delete staff error:', err);
     return res.status(500).json({ error: 'No se pudo revocar el acceso.' });
+  }
+});
+
+// Public clinic contact settings (Admin ONLY write)
+app.put('/api/admin/settings', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const clinicName = sanitizeText(req.body?.clinicName || DEFAULT_CLINIC_SETTINGS.clinicName, 100);
+    const clinicPhone = sanitizeText(req.body?.clinicPhone, 30);
+    const whatsappPhone = sanitizeText(req.body?.whatsappPhone, 30);
+    const address = sanitizeText(req.body?.address, 180);
+
+    if (clinicName.length < 2) {
+      return res.status(400).json({ error: 'Ingresa el nombre del consultorio.' });
+    }
+
+    const settingsDoc = {
+      clinicName,
+      clinicPhone,
+      whatsappPhone,
+      address,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await db.collection('clinicSettings').doc('default').set(settingsDoc);
+    return res.json({ settings: settingsDoc });
+  } catch (err) {
+    console.error('Update clinic settings error:', err);
+    return res.status(500).json({ error: 'No se pudo guardar la configuración del consultorio.' });
   }
 });
 

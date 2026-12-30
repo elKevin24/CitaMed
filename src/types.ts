@@ -2,7 +2,17 @@ export type AppointmentStatus = 'pendiente' | 'confirmada' | 'en_consulta' | 'co
 
 export type RecurrenceType = 'unica' | 'semanal' | 'quincenal' | 'mensual';
 
+export type BookingChannel = 'web' | 'llamada' | 'whatsapp' | 'presencial';
+
 export type UserRole = 'admin' | 'recepcion' | 'paciente';
+
+export interface ClinicSettings {
+  clinicName: string;
+  clinicPhone: string;
+  whatsappPhone: string;
+  address: string;
+  updatedAt?: string;
+}
 
 export interface Specialty {
   id: string;
@@ -52,6 +62,7 @@ export interface Appointment {
   status: AppointmentStatus;
   adminNotes?: string;
   bookedByRole?: 'paciente' | 'recepcion';
+  bookingChannel?: BookingChannel;
   bookedByEmail?: string;
   recurrence?: RecurrenceType;
   seriesId?: string;

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Ban,
+  Building2,
   Calendar,
   CalendarCheck2,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   List,
   Lock,
   Mail,
+  MessageCircle,
   Phone,
   RefreshCw,
   Repeat,
@@ -21,6 +23,7 @@ import {
 import type {
   Appointment,
   AppointmentStatus,
+  ClinicSettings,
   SlotAvailability,
   Specialty,
   StaffMember,
@@ -33,9 +36,17 @@ import {
   getStatusLabel,
   getTodayIso,
 } from '../utils/schedule';
+import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
 
 interface AdminPanelProps {
   isAdmin: boolean;
+  clinicSettings: ClinicSettings;
+  onSaveClinicSettings: (payload: {
+    clinicName: string;
+    clinicPhone: string;
+    whatsappPhone: string;
+    address: string;
+  }) => Promise<void>;
   specialties: Specialty[];
   appointments: Appointment[];
   loadingAppointments: boolean;
@@ -73,8 +84,23 @@ const STATUS_OPTIONS: { value: 'todas' | AppointmentStatus; label: string }[] = 
   { value: 'cancelada', label: 'Canceladas' },
 ];
 
+function getChannelLabel(channel?: string): string {
+  switch (channel) {
+    case 'llamada':
+      return 'Llamada';
+    case 'whatsapp':
+      return 'WhatsApp';
+    case 'presencial':
+      return 'Presencial';
+    default:
+      return 'Web';
+  }
+}
+
 export function AdminPanel({
   isAdmin,
+  clinicSettings,
+  onSaveClinicSettings,
   specialties,
   appointments,
   loadingAppointments,
@@ -94,7 +120,7 @@ export function AdminPanel({
   onAddStaff,
   onRemoveStaff,
 }: AdminPanelProps) {
-  const [subTab, setSubTab] = useState<'lista' | 'disponibilidad' | 'equipo'>('lista');
+  const [subTab, setSubTab] = useState<'lista' | 'disponibilidad' | 'equipo' | 'consultorio'>('lista');
   const [statusFilter, setStatusFilter] = useState<'todas' | AppointmentStatus>('todas');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [busyApptId, setBusyApptId] = useState<string | null>(null);
@@ -107,6 +133,19 @@ export function AdminPanel({
   const [staffName, setStaffName] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffBusy, setStaffBusy] = useState(false);
+
+  const [clinicName, setClinicName] = useState(clinicSettings.clinicName);
+  const [clinicPhone, setClinicPhone] = useState(clinicSettings.clinicPhone);
+  const [whatsappPhone, setWhatsappPhone] = useState(clinicSettings.whatsappPhone);
+  const [address, setAddress] = useState(clinicSettings.address);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setClinicName(clinicSettings.clinicName);
+    setClinicPhone(clinicSettings.clinicPhone);
+    setWhatsappPhone(clinicSettings.whatsappPhone);
+    setAddress(clinicSettings.address);
+  }, [clinicSettings]);
 
   useEffect(() => {
     if (subTab === 'equipo' && isAdmin) {
@@ -222,6 +261,21 @@ export function AdminPanel({
     }
   }
 
+  async function handleSaveSettingsSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    try {
+      await onSaveClinicSettings({
+        clinicName: clinicName.trim() || 'Consultorio CitaMed',
+        clinicPhone: clinicPhone.trim(),
+        whatsappPhone: whatsappPhone.trim(),
+        address: address.trim(),
+      });
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
   return (
     <div>
       <div className="kpi-row tabular">
@@ -275,15 +329,26 @@ export function AdminPanel({
           Bloqueo de horarios
         </button>
         {isAdmin && (
-          <button
-            id="admin-tab-staff"
-            type="button"
-            className={`btn ${subTab === 'equipo' ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setSubTab('equipo')}
-          >
-            <Users size={16} />
-            Equipo y secretarias
-          </button>
+          <>
+            <button
+              id="admin-tab-staff"
+              type="button"
+              className={`btn ${subTab === 'equipo' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setSubTab('equipo')}
+            >
+              <Users size={16} />
+              Equipo y secretarias
+            </button>
+            <button
+              id="admin-tab-clinic"
+              type="button"
+              className={`btn ${subTab === 'consultorio' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setSubTab('consultorio')}
+            >
+              <Building2 size={16} />
+              Contacto y WhatsApp
+            </button>
+          </>
         )}
       </div>
 
@@ -352,6 +417,7 @@ export function AdminPanel({
                 const isBusy = busyApptId === appt.id;
                 const currentNote = notesDraft[appt.id] ?? appt.adminNotes ?? '';
                 const isRecurring = Boolean(appt.seriesId && (appt.occurrenceTotal || 1) > 1);
+                const waUrl = buildPatientWhatsAppConfirmationUrl(appt, clinicSettings);
                 return (
                   <article key={appt.id} className="appointment-row">
                     <div className="appointment-main">
@@ -360,6 +426,7 @@ export function AdminPanel({
                           {appt.specialtyName} · {appt.date} {appt.time}
                         </span>
                         <span className={`badge badge-${appt.status}`}>{getStatusLabel(appt.status)}</span>
+                        <span className="badge badge-channel">{getChannelLabel(appt.bookingChannel)}</span>
                         {isRecurring && (
                           <span className="badge badge-series">
                             <Repeat size={11} />
@@ -381,15 +448,19 @@ export function AdminPanel({
                           <UserIcon size={14} />
                           <strong>{appt.patientName}</strong>
                         </span>
-                        <span className="appointment-detail-item">
-                          <Mail size={14} />
-                          {appt.patientEmail}
-                        </span>
                         {appt.patientPhone && (
                           <span className="appointment-detail-item tabular">
                             <Phone size={14} />
                             {appt.patientPhone}
                           </span>
+                        )}
+                        {appt.patientEmail ? (
+                          <span className="appointment-detail-item">
+                            <Mail size={14} />
+                            {appt.patientEmail}
+                          </span>
+                        ) : (
+                          <span className="field-hint">Sin correo (agendada por teléfono/presencial)</span>
                         )}
                       </div>
 
@@ -422,6 +493,17 @@ export function AdminPanel({
 
                     <div className="appointment-actions">
                       <div className="admin-status-bar">
+                        {waUrl && appt.status !== 'cancelada' && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-whatsapp btn-sm"
+                          >
+                            <MessageCircle size={14} />
+                            WhatsApp
+                          </a>
+                        )}
                         {appt.status !== 'completada' && appt.status !== 'cancelada' && (
                           <button
                             type="button"
@@ -638,7 +720,7 @@ export function AdminPanel({
             Autorizar secretaria / recepcionista
           </div>
           <p style={{ margin: '0 0 1rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            Los correos registrados aquí podrán ingresar con su cuenta de Google y operar la <strong>Agenda</strong> completa para agendar citas por teléfono, mover citas con Drag &amp; Drop, gestionar estados y bloquear horarios. Solo tú puedes agregar o quitar integrantes del equipo.
+            Los correos registrados aquí podrán ingresar con su cuenta de Google y operar la <strong>Agenda</strong> completa para agendar citas por llamada telefónica, aprobar solicitudes, mover citas con Drag &amp; Drop y enviar confirmaciones por WhatsApp o Google Calendar.
           </p>
 
           <form onSubmit={handleAddStaffSubmit} className="batch-bar" style={{ marginBottom: '1.25rem' }}>
@@ -719,6 +801,90 @@ export function AdminPanel({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {subTab === 'consultorio' && isAdmin && (
+        <div className="card">
+          <div className="section-label">
+            <Building2 size={15} />
+            Datos públicos del consultorio y WhatsApp de recepción
+          </div>
+          <p style={{ margin: '0 0 1rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+            Esta información aparece en la vista pública para que los pacientes (incluyendo adultos mayores) puedan llamar por teléfono o solicitar un horario libre por WhatsApp, y se incluye automáticamente en los mensajes de confirmación.
+          </p>
+
+          <form onSubmit={handleSaveSettingsSubmit} style={{ display: 'grid', gap: '0.9rem', maxWidth: 640 }}>
+            <div className="field-group">
+              <label htmlFor="clinic-name" className="field-label">
+                Nombre del consultorio
+              </label>
+              <input
+                id="clinic-name"
+                type="text"
+                className="input"
+                value={clinicName}
+                onChange={(e) => setClinicName(e.target.value)}
+                maxLength={100}
+                placeholder="Ej. Clínica Médica CitaMed"
+                required
+              />
+            </div>
+
+            <div className="form-row-2">
+              <div className="field-group">
+                <label htmlFor="clinic-phone" className="field-label">
+                  Teléfono para llamadas
+                </label>
+                <input
+                  id="clinic-phone"
+                  type="tel"
+                  className="input"
+                  value={clinicPhone}
+                  onChange={(e) => setClinicPhone(e.target.value)}
+                  maxLength={30}
+                  placeholder="Ej. +502 2222-3333"
+                />
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="clinic-whatsapp" className="field-label">
+                  WhatsApp de recepción
+                </label>
+                <input
+                  id="clinic-whatsapp"
+                  type="tel"
+                  className="input"
+                  value={whatsappPhone}
+                  onChange={(e) => setWhatsappPhone(e.target.value)}
+                  maxLength={30}
+                  placeholder="Ej. +502 5555-1234"
+                />
+              </div>
+            </div>
+
+            <div className="field-group">
+              <label htmlFor="clinic-address" className="field-label">
+                Dirección o referencia <span className="field-hint">(opcional)</span>
+              </label>
+              <input
+                id="clinic-address"
+                type="text"
+                className="input"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                maxLength={180}
+                placeholder="Ej. Edificio Médico Zona 10, Oficina 402"
+              />
+            </div>
+
+            <div>
+              <button id="save-clinic-settings-btn" type="submit" className="btn btn-primary" disabled={savingSettings}>
+                <Save size={15} />
+                {savingSettings ? 'Guardando...' : 'Guardar configuración'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

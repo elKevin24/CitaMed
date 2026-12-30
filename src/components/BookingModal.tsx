@@ -6,17 +6,20 @@ import {
   Clock,
   ExternalLink,
   LogIn,
+  MessageCircle,
+  Phone,
   Repeat,
   Stethoscope,
   X,
 } from 'lucide-react';
 import { ApiConflictError } from '../api';
-import type { RecurrenceType, SlotConflict, Specialty } from '../types';
+import type { BookingChannel, ClinicSettings, RecurrenceType, SlotConflict, Specialty } from '../types';
 import {
   buildOccurrencePreviewDates,
   formatLongDate,
   formatShortDate,
 } from '../utils/schedule';
+import { buildClinicWhatsAppRequestUrl } from '../utils/whatsapp';
 
 interface BookingModalProps {
   mode: 'patient' | 'reception';
@@ -24,6 +27,7 @@ interface BookingModalProps {
   date: string;
   time: string;
   user: User | null;
+  clinicSettings: ClinicSettings;
   authError: string | null;
   showOpenInBrowser: boolean;
   standaloneUrl: string;
@@ -36,6 +40,7 @@ interface BookingModalProps {
     reason: string;
     adminNotes?: string;
     onBehalfOf: boolean;
+    bookingChannel: BookingChannel;
     recurrence: RecurrenceType;
     occurrences: number;
     skipConflicts: boolean;
@@ -48,6 +53,7 @@ export function BookingModal({
   date,
   time,
   user,
+  clinicSettings,
   authError,
   showOpenInBrowser,
   standaloneUrl,
@@ -59,6 +65,7 @@ export function BookingModal({
   const [patientName, setPatientName] = useState(isReception ? '' : user?.displayName || '');
   const [patientEmail, setPatientEmail] = useState(isReception ? '' : user?.email || '');
   const [patientPhone, setPatientPhone] = useState('');
+  const [bookingChannel, setBookingChannel] = useState<BookingChannel>(isReception ? 'llamada' : 'web');
   const [reason, setReason] = useState('');
   const [adminNotes, setAdminNotes] = useState('');
   const [recurrence, setRecurrence] = useState<RecurrenceType>('unica');
@@ -81,6 +88,11 @@ export function BookingModal({
     [date, recurrence, occurrences]
   );
 
+  const clinicWhatsAppUrl = useMemo(
+    () => buildClinicWhatsAppRequestUrl(clinicSettings, { specialty, date, time }),
+    [clinicSettings, specialty, date, time]
+  );
+
   async function submitBooking(skipConflicts: boolean) {
     setError(null);
     setConflicts([]);
@@ -94,8 +106,12 @@ export function BookingModal({
       setError('Por favor ingresa el nombre completo del paciente.');
       return;
     }
-    if (isReception && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setError('Ingresa un correo válido del paciente (necesario para su historial e invitación de Google Calendar).');
+    if (isReception && trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError('El correo ingresado no es válido (puedes dejarlo vacío si el paciente llamó por teléfono).');
+      return;
+    }
+    if (isReception && !trimmedEmail && trimmedPhone.length < 6) {
+      setError('Ingresa al menos un teléfono o correo del paciente para poder confirmarle la cita.');
       return;
     }
     if (trimmedReason.length < 3) {
@@ -121,6 +137,7 @@ export function BookingModal({
         reason: trimmedReason,
         adminNotes: isReception ? adminNotes.trim() : '',
         onBehalfOf: isReception,
+        bookingChannel: isReception ? bookingChannel : 'web',
         recurrence,
         occurrences: recurrence === 'unica' ? 1 : occurrences,
         skipConflicts,
@@ -152,10 +169,10 @@ export function BookingModal({
         if (e.target === e.currentTarget && !submitting) onClose();
       }}
     >
-      <div className="modal" style={{ maxWidth: 540 }}>
+      <div className="modal" style={{ maxWidth: 550 }}>
         <div className="modal-header">
           <h3 id="booking-modal-title">
-            {isReception ? 'Agendar cita para paciente (Recepción)' : 'Reservar cita médica'}
+            {isReception ? 'Agendar cita desde Recepción' : 'Solicitar cita médica'}
           </h3>
           <button
             type="button"
@@ -184,10 +201,41 @@ export function BookingModal({
               </div>
             </div>
 
-            {!user && !isReception && (
+            {!isReception && (clinicWhatsAppUrl || clinicSettings.clinicPhone) && (
+              <div className="direct-contact-box">
+                <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  ¿Prefieres pedir este horario directamente con recepción?
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.45rem' }}>
+                  {clinicWhatsAppUrl && (
+                    <a
+                      href={clinicWhatsAppUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-whatsapp btn-sm"
+                    >
+                      <MessageCircle size={14} />
+                      Solicitar por WhatsApp
+                    </a>
+                  )}
+                  {clinicSettings.clinicPhone && (
+                    <a
+                      href={`tel:${clinicSettings.clinicPhone.replace(/[^\d+]/g, '')}`}
+                      className="btn btn-secondary btn-sm tabular"
+                    >
+                      <Phone size={14} />
+                      Llamar: {clinicSettings.clinicPhone}
+                    </a>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!isReception && (
               <div className="alert alert-info" style={{ marginBottom: 0 }}>
                 <div>
-                  <strong>Inicio de sesión requerido para confirmar:</strong> al confirmar tu reserva se abrirá Google Sign-In para vincular la cita de forma privada a tu cuenta.
+                  Tu solicitud quedará registrada como <strong>Pendiente</strong> para que la asistente o el médico te envíen la confirmación
+                  {!user ? ' (al enviar iniciarás sesión con Google).' : '.'}
                 </div>
               </div>
             )}
@@ -231,6 +279,30 @@ export function BookingModal({
               </div>
             )}
 
+            {isReception && (
+              <div className="field-group">
+                <span className="field-label">Canal de solicitud</span>
+                <div className="admin-status-bar">
+                  {(
+                    [
+                      { value: 'llamada', label: 'Llamada telefónica' },
+                      { value: 'whatsapp', label: 'WhatsApp' },
+                      { value: 'presencial', label: 'Presencial' },
+                    ] as { value: BookingChannel; label: string }[]
+                  ).map((ch) => (
+                    <button
+                      key={ch.value}
+                      type="button"
+                      className={`btn btn-sm ${bookingChannel === ch.value ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => setBookingChannel(ch.value)}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="form-row-2">
               <div className="field-group">
                 <label htmlFor="patient-name" className="field-label">
@@ -242,7 +314,7 @@ export function BookingModal({
                   className="input"
                   value={patientName}
                   onChange={(e) => setPatientName(e.target.value)}
-                  placeholder={user || isReception ? 'Ej. María López García' : 'Opcional (se tomará de Google)'}
+                  placeholder={user || isReception ? 'Ej. Doña Rosa Méndez' : 'Opcional (se tomará de Google)'}
                   maxLength={100}
                   required={Boolean(user || isReception)}
                 />
@@ -250,7 +322,7 @@ export function BookingModal({
 
               <div className="field-group">
                 <label htmlFor="patient-phone" className="field-label">
-                  Teléfono <span className="field-hint">(opcional)</span>
+                  Teléfono / WhatsApp {isReception ? '' : <span className="field-hint">(recomendado)</span>}
                 </label>
                 <input
                   id="patient-phone"
@@ -260,6 +332,7 @@ export function BookingModal({
                   onChange={(e) => setPatientPhone(e.target.value)}
                   placeholder="Ej. +502 5555-1234"
                   maxLength={30}
+                  required={isReception && !patientEmail.trim()}
                 />
               </div>
             </div>
@@ -267,7 +340,7 @@ export function BookingModal({
             {isReception && (
               <div className="field-group">
                 <label htmlFor="patient-email" className="field-label">
-                  Correo electrónico del paciente
+                  Correo electrónico del paciente <span className="field-hint">(opcional — déjalo vacío si llamó por teléfono)</span>
                 </label>
                 <input
                   id="patient-email"
@@ -275,12 +348,11 @@ export function BookingModal({
                   className="input"
                   value={patientEmail}
                   onChange={(e) => setPatientEmail(e.target.value)}
-                  placeholder="paciente@gmail.com"
+                  placeholder="paciente@gmail.com (opcional)"
                   maxLength={160}
-                  required
                 />
                 <span className="field-hint">
-                  El paciente podrá ver esta cita en su cuenta y recibir la invitación de Google Calendar.
+                  Si el paciente tiene correo, podrá ver su cita en línea y recibir invitación de Google Calendar. Si no usa correo, podrás enviarle confirmación por WhatsApp o llamada.
                 </span>
               </div>
             )}
@@ -353,7 +425,7 @@ export function BookingModal({
                 className="textarea"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Ej. Control mensual, terapia semanal, chequeo preventivo..."
+                placeholder="Ej. Control de presión, consulta general, seguimiento mensual..."
                 maxLength={300}
                 required
               />
@@ -371,7 +443,7 @@ export function BookingModal({
                   className="input"
                   value={adminNotes}
                   onChange={(e) => setAdminNotes(e.target.value)}
-                  placeholder="Ej. Traer laboratorios previos, reservada por teléfono..."
+                  placeholder="Ej. Viene acompañado de su hija, traer exámenes..."
                   maxLength={300}
                 />
               </div>
@@ -385,16 +457,16 @@ export function BookingModal({
             <button id="confirm-booking-btn" type="submit" className="btn btn-primary" disabled={submitting}>
               {!user && !isReception && <LogIn size={16} />}
               {submitting
-                ? 'Confirmando...'
+                ? 'Guardando...'
                 : isReception
                 ? recurrence === 'unica'
-                  ? 'Registrar cita confirmada'
-                  : `Registrar ${occurrences} citas`
+                  ? 'Agendar cita confirmada'
+                  : `Agendar ${occurrences} citas confirmadas`
                 : user
                 ? recurrence === 'unica'
-                  ? 'Confirmar cita'
-                  : `Confirmar ${occurrences} citas`
-                : 'Iniciar sesión con Google y reservar'}
+                  ? 'Enviar solicitud de cita'
+                  : `Solicitar ${occurrences} citas`
+                : 'Iniciar sesión y solicitar cita'}
             </button>
           </div>
         </form>

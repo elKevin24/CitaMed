@@ -7,7 +7,18 @@ rules_version = '2';
 // This security rules file assumes the following Firestore collections
 // in database `citamed-db` (see firebase-blueprint.json):
 //
-// 1. Collection: /specialties/{specialtyId}
+// 1. Collection: /clinicSettings/{settingId}
+//    Document ID: singleton 'default'
+//    Public clinic contact information with ZERO patient PII.
+//    Written exclusively by the verified clinic admin via server.js (PUT /api/admin/settings).
+//    Fields (all required):
+//      - clinicName: string (required, 2..100 chars)
+//      - clinicPhone: string (required, 0..30 chars)
+//      - whatsappPhone: string (required, 0..30 chars)
+//      - address: string (required, 0..180 chars)
+//      - updatedAt: string (required, ISO-8601 timestamp)
+//
+// 2. Collection: /specialties/{specialtyId}
 //    Document ID: specialty slug matching `^[a-z0-9-]+$` (1..50 chars)
 //    Public clinical catalog with ZERO patient PII.
 //    Fields (all required; no extraneous fields permitted):
@@ -21,7 +32,7 @@ rules_version = '2';
 //      - active: bool (required)
 //      - displayOrder: int (required, 0..1000)
 //
-// 2. Collection: /staff/{staffEmail}
+// 3. Collection: /staff/{staffEmail}
 //    Document ID: lowercase verified Google email of authorized reception/secretary staff
 //    Managed EXCLUSIVELY by the verified clinic admin via server.js (/api/admin/staff).
 //    Fields:
@@ -32,7 +43,7 @@ rules_version = '2';
 //      - addedBy: string (required, 1..160 chars, admin email)
 //      - createdAt: string (required, ISO-8601 timestamp)
 //
-// 3. Collection: /slotAvailability/{slotId}
+// 4. Collection: /slotAvailability/{slotId}
 //    Document ID: deterministic `{specialtyId}_{YYYY-MM-DD}_{HHMM}`
 //    Public non-PII schedule occupancy view (booked or blocked slots only).
 //    Written exclusively by server.js via firebase-admin/firestore transactions.
@@ -44,7 +55,7 @@ rules_version = '2';
 //      - blockLabel: string (optional, 0..80 chars, non-PII public label)
 //      - updatedAt: string (required, ISO-8601 timestamp)
 //
-// 4. Collection: /appointments/{appointmentId}
+// 5. Collection: /appointments/{appointmentId}
 //    Document ID: auto-generated Firestore ID
 //    Private patient appointment records containing PII, recurring series metadata,
 //    atomic reschedule tracking, and optional Google Calendar event links.
@@ -53,7 +64,7 @@ rules_version = '2';
 //    Fields:
 //      - ownerId: string (required, 1..128 chars, Firebase Auth UID or 'recepcion:<uid>')
 //      - patientName: string (required, 1..100 chars)
-//      - patientEmail: string (required, lowercase, 1..160 chars)
+//      - patientEmail: string (optional for reception phone/in-person bookings; lowercase, 0..160 chars)
 //      - patientPhone: string (optional, 0..30 chars)
 //      - specialtyId: string (required, 1..50 chars, ^[a-z0-9-]+$)
 //      - specialtyName: string (required, 1..80 chars)
@@ -65,6 +76,7 @@ rules_version = '2';
 //      - status: string (required, 'pendiente' | 'confirmada' | 'en_consulta' | 'completada' | 'cancelada')
 //      - adminNotes: string (optional, 0..300 chars)
 //      - bookedByRole: string (required, 'paciente' | 'recepcion')
+//      - bookingChannel: string (required, 'web' | 'llamada' | 'whatsapp' | 'presencial')
 //      - bookedByEmail: string (optional, 0..160 chars)
 //      - recurrence: string (required, 'unica' | 'semanal' | 'quincenal' | 'mensual')
 //      - seriesId: string (required, 0..64 chars)
@@ -79,13 +91,14 @@ rules_version = '2';
 // Access Matrix (CitaMed v2)
 // ===============================================================
 //
-// | Collection        | Unauthenticated | Authenticated Patient                   | Reception Staff (/staff active)       | Verified Admin (kevcordon5@gmail.com) |
-// |-------------------|-----------------|-----------------------------------------|---------------------------------------|---------------------------------------|
-// | /specialties      | get, list       | get, list                               | get, list                             | get, list, create, update, delete     |
-// | /staff            | DENY            | get (own verified email only)           | get (own verified email only)         | get, list (writes via Admin SDK only) |
-// | /slotAvailability | get, list       | get, list                               | get, list (writes via Admin SDK only) | get, list (writes via Admin SDK only) |
-// | /appointments     | DENY            | get, list (own ownerId / verified email)| get, list (writes via Admin SDK only) | get, list (writes via Admin SDK only) |
-// | /{document=**}    | DENY            | DENY                                    | DENY                                  | DENY                                  |
+// | Collection        | Unauthenticated      | Authenticated Patient                   | Reception Staff (/staff active)       | Verified Admin (kevcordon5@gmail.com)  |
+// |-------------------|----------------------|-----------------------------------------|---------------------------------------|----------------------------------------|
+// | /clinicSettings   | get ('default' only) | get ('default' only)                    | get ('default' only)                  | get ('default' only; writes via Admin) |
+// | /specialties      | get, list            | get, list                               | get, list                             | get, list, create, update, delete      |
+// | /staff            | DENY                 | get (own verified email only)           | get (own verified email only)         | get, list (writes via Admin SDK only)  |
+// | /slotAvailability | get, list            | get, list                               | get, list (writes via Admin SDK only) | get, list (writes via Admin SDK only)  |
+// | /appointments     | DENY                 | get, list (own ownerId / verified email)| get, list (writes via Admin SDK only) | get, list (writes via Admin SDK only)  |
+// | /{document=**}    | DENY                 | DENY                                    | DENY                                  | DENY                                   |
 //
 // ===============================================================
 
@@ -189,6 +202,15 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
+    // Public clinic contact settings singleton (clinicSettings/default, zero patient PII).
+    // Supports unauthenticated single-doc get: doc(db, 'clinicSettings', 'default').
+    // Client list and writes are completely disabled; managed via PUT /api/admin/settings (requireAdmin).
+    match /clinicSettings/{settingId} {
+      allow get: if settingId == 'default';
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
     // Public clinical catalog (zero PII).
     // Supports unauthenticated query: orderBy('displayOrder', 'asc'), limit(20).
     match /specialties/{specialtyId} {
@@ -233,6 +255,7 @@ service cloud.firestore {
     // and reception/admin queries:
     //   - where('date', '==', ...), limit(100)
     //   - where('date', '>=', weekStart), where('date', '<=', weekEnd), limit(180)
+    //   - where('status', '==', 'pendiente'), limit(30)
     //   - orderBy('createdAt', 'desc'), limit(60)
     // Client writes are completely disabled; managed via server.js Admin SDK transactions.
     match /appointments/{appointmentId} {

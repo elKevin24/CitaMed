@@ -12,6 +12,7 @@ import {
   GripVertical,
   Lock,
   Mail,
+  MessageCircle,
   Phone,
   Plus,
   RefreshCw,
@@ -23,7 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { buildAddToCalendarTemplateUrl } from '../services/googleCalendar';
-import type { Appointment, AppointmentStatus, SlotAvailability, Specialty } from '../types';
+import type { Appointment, AppointmentStatus, ClinicSettings, SlotAvailability, Specialty } from '../types';
 import {
   addDaysIso,
   buildSlotId,
@@ -35,11 +36,13 @@ import {
   getWeekDays,
   isPastDate,
 } from '../utils/schedule';
+import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
 
 export type CalendarUserMode = 'public' | 'patient' | 'staff';
 
 interface DragDropCalendarProps {
   userMode: CalendarUserMode;
+  clinicSettings: ClinicSettings;
   specialties: Specialty[];
   selectedDate: string;
   onSelectedDateChange: (nextDate: string) => void;
@@ -68,6 +71,7 @@ interface DragDropCalendarProps {
 
 export function DragDropCalendar({
   userMode,
+  clinicSettings,
   specialties,
   selectedDate,
   onSelectedDateChange,
@@ -691,15 +695,19 @@ export function DragDropCalendar({
                   <UserIcon size={14} />
                   {detailAppt.patientName}
                 </span>
-                <span className="appointment-detail-item">
-                  <Mail size={14} />
-                  {detailAppt.patientEmail}
-                </span>
                 {detailAppt.patientPhone && (
                   <span className="appointment-detail-item tabular">
                     <Phone size={14} />
                     {detailAppt.patientPhone}
                   </span>
+                )}
+                {detailAppt.patientEmail ? (
+                  <span className="appointment-detail-item">
+                    <Mail size={14} />
+                    {detailAppt.patientEmail}
+                  </span>
+                ) : (
+                  <span className="field-hint">Sin correo (agendada por llamada/presencial)</span>
                 )}
               </div>
 
@@ -777,10 +785,21 @@ export function DragDropCalendar({
                     </div>
                   </div>
 
-                  {onRequestCalendarSync && (
-                    <div className="field-group">
-                      <span className="field-label">Google Calendar</span>
-                      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <div className="field-group">
+                    <span className="field-label">Confirmación y sincronización con el paciente</span>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      {buildPatientWhatsAppConfirmationUrl(detailAppt, clinicSettings) && (
+                        <a
+                          href={buildPatientWhatsAppConfirmationUrl(detailAppt, clinicSettings)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-whatsapp btn-sm"
+                        >
+                          <MessageCircle size={14} />
+                          Enviar confirmación por WhatsApp
+                        </a>
+                      )}
+                      {onRequestCalendarSync && (
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
@@ -788,27 +807,29 @@ export function DragDropCalendar({
                         >
                           <CalendarCheck2 size={14} />
                           {detailAppt.googleCalendarEventId
-                            ? 'Actualizar evento en Google Calendar'
-                            : 'Crear evento e invitar paciente'}
+                            ? 'Actualizar en Google Calendar'
+                            : detailAppt.patientEmail
+                            ? 'Crear en Calendar e invitar'
+                            : 'Agendar en mi Google Calendar'}
                         </button>
-                        {detailAppt.googleCalendarEventId && onRequestCalendarDelete && (
-                          <button
-                            type="button"
-                            className="btn btn-danger-soft btn-sm"
-                            onClick={() => onRequestCalendarDelete(detailAppt)}
-                          >
-                            <Trash2 size={14} />
-                            Quitar de Calendar
-                          </button>
-                        )}
-                        {!calendarConnected && (
-                          <span className="field-hint">
-                            Al confirmar te pedirá autorizar Google Calendar una vez.
-                          </span>
-                        )}
-                      </div>
+                      )}
+                      {detailAppt.googleCalendarEventId && onRequestCalendarDelete && (
+                        <button
+                          type="button"
+                          className="btn btn-danger-soft btn-sm"
+                          onClick={() => onRequestCalendarDelete(detailAppt)}
+                        >
+                          <Trash2 size={14} />
+                          Quitar de Calendar
+                        </button>
+                      )}
+                      {!calendarConnected && onRequestCalendarSync && (
+                        <span className="field-hint">
+                          Al confirmar en Calendar te pedirá autorizar una vez.
+                        </span>
+                      )}
                     </div>
-                  )}
+                  </div>
                 </>
               ) : (
                 <>

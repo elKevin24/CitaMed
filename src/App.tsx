@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
+  doc,
   limit,
   onSnapshot,
   orderBy,
@@ -18,6 +19,8 @@ import {
   ExternalLink,
   LogIn,
   LogOut,
+  MessageCircle,
+  Phone,
   Settings,
   Shield,
 } from 'lucide-react';
@@ -34,6 +37,7 @@ import {
   removeStaffMember,
   rescheduleAppointment,
   saveCalendarEventLink,
+  updateClinicSettings,
 } from './api';
 import { AdminPanel } from './components/AdminPanel';
 import { BookingModal } from './components/BookingModal';
@@ -43,6 +47,7 @@ import {
 } from './components/CalendarConfirmModal';
 import { DragDropCalendar, type CalendarUserMode } from './components/DragDropCalendar';
 import { PatientAppointments } from './components/PatientAppointments';
+import { PendingRequestsInbox } from './components/PendingRequestsInbox';
 import { RescheduleModal } from './components/RescheduleModal';
 import {
   ADMIN_EMAIL,
@@ -69,6 +74,8 @@ import {
 import type {
   Appointment,
   AppointmentStatus,
+  BookingChannel,
+  ClinicSettings,
   RecurrenceType,
   SlotAvailability,
   Specialty,
@@ -80,10 +87,17 @@ import {
   getTodayIso,
   getWeekStartIso,
 } from './utils/schedule';
+import { buildPatientWhatsAppConfirmationUrl } from './utils/whatsapp';
 
 type ViewTab = 'agenda' | 'mis-citas' | 'admin';
 
 const GCP_PROJECT_ID = 'praxis-lane-ktpdm';
+const DEFAULT_CLINIC_SETTINGS: ClinicSettings = {
+  clinicName: 'Consultorio CitaMed',
+  clinicPhone: '',
+  whatsappPhone: '',
+  address: '',
+};
 
 function getStandaloneUrl(): string {
   const url = new URL(window.location.href);
@@ -132,6 +146,7 @@ export function App() {
   const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
 
   const [isStaffRole, setIsStaffRole] = useState(false);
+  const [clinicSettings, setClinicSettings] = useState<ClinicSettings>(DEFAULT_CLINIC_SETTINGS);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
   const [selectedSpecialtyId, setSelectedSpecialtyId] = useState<string>('medicina-general');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
@@ -145,6 +160,7 @@ export function App() {
 
   const [adminAppointments, setAdminAppointments] = useState<Appointment[]>([]);
   const [calendarAppointments, setCalendarAppointments] = useState<Appointment[]>([]);
+  const [pendingAppointments, setPendingAppointments] = useState<Appointment[]>([]);
   const [loadingAdminAppts, setLoadingAdminAppts] = useState(false);
   const [adminDateFilter, setAdminDateFilter] = useState<string>('');
 
@@ -165,7 +181,11 @@ export function App() {
   const [calendarBusy, setCalendarBusy] = useState(false);
   const [calendarModalError, setCalendarModalError] = useState<string | null>(null);
 
-  const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [toast, setToast] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    whatsappUrl?: string | null;
+  } | null>(null);
 
   const bootstrapCalledRef = useRef(false);
   const isAdmin = isAdminEmail(user?.email, user?.emailVerified);
@@ -178,13 +198,17 @@ export function App() {
   const standaloneUrl = useMemo(() => getStandaloneUrl(), []);
   const clientIdReady = isGoogleClientIdConfigured();
 
-  function showToast(type: 'success' | 'error', message: string) {
-    setToast({ type, message });
+  function showToast(
+    type: 'success' | 'error',
+    message: string,
+    whatsappUrl?: string | null
+  ) {
+    setToast({ type, message, whatsappUrl });
   }
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(null), 5500);
+    const timer = window.setTimeout(() => setToast(null), toast.whatsappUrl ? 10000 : 5500);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -201,6 +225,26 @@ export function App() {
     initGoogleAuth();
   }, []);
 
+  // Subscribe to public clinic contact settings (single doc: clinicSettings/default)
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'clinicSettings', 'default'),
+      (snap) => {
+        if (snap.exists()) {
+          setClinicSettings({
+            ...DEFAULT_CLINIC_SETTINGS,
+            ...(snap.data() as ClinicSettings),
+          });
+        }
+      },
+      (err) => {
+        // Non-blocking: fall back to defaults if doc doesn't exist yet
+        console.warn('Clinic settings read notice:', err?.message);
+      }
+    );
+    return () => unsub();
+  }, []);
+
   // Track Firebase Authentication state & resolve reception/staff role
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
@@ -214,6 +258,7 @@ export function App() {
         setPatientAppointments([]);
         setAdminAppointments([]);
         setCalendarAppointments([]);
+        setPendingAppointments([]);
         setStaffMembers([]);
         setActiveTab((prev) => (prev === 'admin' ? 'agenda' : prev));
         return;
@@ -359,7 +404,33 @@ export function App() {
     return () => unsub();
   }, [user, canOperateReception, activeTab, selectedDate, calendarMode]);
 
-  // Subscribe to admin list view ONLY when Staff/Admin opens the Administración tab
+  // Subscribe to pending web requests inbox ONLY when Staff/Admin is on the Home calendar
+  useEffect(() => {
+    if (!user || !canOperateReception || activeTab !== 'agenda') {
+      return undefined;
+    }
+
+    const q = query(
+      collection(db, 'appointments'),
+      where('status', '==', 'pendiente'),
+      limit(30)
+    );
+    const unsub: Unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const items: Appointment[] = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<Appointment, 'id'>) }))
+          .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+        setPendingAppointments(items);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'appointments');
+      }
+    );
+    return () => unsub();
+  }, [user, canOperateReception, activeTab]);
+
+  // Subscribe to admin list view ONLY when Staff/Admin opens the Gestión tab
   useEffect(() => {
     if (!user || !canOperateReception || activeTab !== 'admin') {
       return undefined;
@@ -395,10 +466,6 @@ export function App() {
     return map;
   }, [dayAvailability]);
 
-  // What appointments are rendered as interactive cards on the main Calendar:
-  // - Staff/Admin: all clinic appointments in the selected day/week
-  // - Patient: only their own appointments (other slots stay private as "Ocupado")
-  // - Public visitor: none (zero PII)
   const visibleCalendarAppointments = useMemo(() => {
     if (canOperateReception) return calendarAppointments;
     if (user) return patientAppointments;
@@ -503,7 +570,7 @@ export function App() {
           const created = await createGoogleCalendarEvent(appt, duration, attendees);
           await saveCalendarEventLink(appt.id, created.id, false);
           setCalendarConnected(hasValidAccessToken());
-          showToast('success', 'Evento creado en Google Calendar e invitación enviada al paciente.');
+          showToast('success', 'Evento creado en Google Calendar e invitación enviada.');
         }
       },
     });
@@ -556,6 +623,7 @@ export function App() {
     reason: string;
     adminNotes?: string;
     onBehalfOf: boolean;
+    bookingChannel: BookingChannel;
     recurrence: RecurrenceType;
     occurrences: number;
     skipConflicts: boolean;
@@ -571,6 +639,7 @@ export function App() {
       reason: payload.reason,
       adminNotes: payload.adminNotes,
       onBehalfOf: payload.onBehalfOf,
+      bookingChannel: payload.bookingChannel,
       recurrence: payload.recurrence,
       occurrences: payload.occurrences,
       skipConflicts: payload.skipConflicts,
@@ -579,11 +648,21 @@ export function App() {
     const mode = bookingSlot.mode;
     setBookingSlot(null);
 
+    const waUrl =
+      mode === 'reception'
+        ? buildPatientWhatsAppConfirmationUrl(result.appointment, clinicSettings)
+        : null;
+
     showToast(
       'success',
-      count === 1
-        ? `Cita reservada: ${result.appointment.specialtyName} el ${result.appointment.date} a las ${result.appointment.time}.`
-        : `Serie creada: ${count} citas agendadas (${result.appointment.specialtyName} a las ${result.appointment.time}).`
+      mode === 'reception'
+        ? count === 1
+          ? `Cita confirmada para ${result.appointment.patientName} (${result.appointment.date} · ${result.appointment.time}).`
+          : `Serie confirmada: ${count} citas agendadas para ${result.appointment.patientName}.`
+        : count === 1
+        ? `Solicitud enviada (${result.appointment.specialtyName} · ${result.appointment.date} ${result.appointment.time}). Recepción te enviará la confirmación.`
+        : `Solicitud de serie enviada (${count} sesiones). Recepción te enviará la confirmación.`,
+      waUrl
     );
 
     if (mode === 'reception' && calendarConnected && result.appointment) {
@@ -601,11 +680,18 @@ export function App() {
     const result = await rescheduleAppointment(rescheduleTarget.id, payload);
     const updated = result.appointment;
     setRescheduleTarget(null);
+    const waUrl = canOperateReception
+      ? buildPatientWhatsAppConfirmationUrl(updated, clinicSettings)
+      : null;
+
     showToast(
       'success',
-      result.appointments.length > 1
-        ? `Se reagendaron ${result.appointments.length} citas de la serie al horario ${updated.time}.`
-        : `Cita reagendada a ${updated.date} · ${updated.time}.`
+      canOperateReception
+        ? result.appointments.length > 1
+          ? `Se reagendaron ${result.appointments.length} citas de la serie al horario ${updated.time}.`
+          : `Cita reagendada a ${updated.date} · ${updated.time}.`
+        : `Solicitud de cambio enviada (${updated.date} · ${updated.time}). Recepción confirmará el nuevo horario.`,
+      waUrl
     );
     if (canOperateReception && updated.googleCalendarEventId) {
       queueCalendarSyncAction(updated);
@@ -624,15 +710,43 @@ export function App() {
         scope: 'single',
       });
       const updated = result.appointment;
+      const waUrl = canOperateReception
+        ? buildPatientWhatsAppConfirmationUrl(updated, clinicSettings)
+        : null;
       showToast(
         'success',
-        `Cita de ${updated.patientName} movida de ${appt.time} → ${updated.time} (${updated.date}).`
+        canOperateReception
+          ? `Cita de ${updated.patientName} movida de ${appt.time} → ${updated.time} (${updated.date}).`
+          : `Tu cita se movió de ${appt.time} → ${updated.time} (quedó pendiente de confirmación por recepción).`,
+        waUrl
       );
       if (canOperateReception && updated.googleCalendarEventId) {
         queueCalendarSyncAction(updated);
       }
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'No se pudo mover la cita.');
+    }
+  }
+
+  async function handleConfirmPendingRequest(
+    appt: Appointment,
+    afterAction?: 'whatsapp' | 'gcal'
+  ) {
+    try {
+      const updated = await adminUpdateAppointment(appt.id, { status: 'confirmada' });
+      const waUrl = buildPatientWhatsAppConfirmationUrl(updated, clinicSettings);
+      showToast(
+        'success',
+        `Cita de ${updated.patientName} (${updated.date} · ${updated.time}) confirmada.`,
+        afterAction !== 'whatsapp' ? waUrl : null
+      );
+      if (afterAction === 'whatsapp' && waUrl) {
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      } else if (afterAction === 'gcal') {
+        queueCalendarSyncAction(updated);
+      }
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo confirmar la solicitud.');
     }
   }
 
@@ -656,7 +770,11 @@ export function App() {
   ) {
     try {
       const updated = await adminUpdateAppointment(appointmentId, payload);
-      showToast('success', 'Cita actualizada correctamente.');
+      const waUrl =
+        payload.status === 'confirmada'
+          ? buildPatientWhatsAppConfirmationUrl(updated, clinicSettings)
+          : null;
+      showToast('success', 'Cita actualizada correctamente.', waUrl);
       if (payload.status === 'cancelada' && updated.googleCalendarEventId) {
         queueCalendarDeleteAction(updated);
       }
@@ -726,6 +844,21 @@ export function App() {
     }
   }
 
+  async function handleSaveClinicSettings(payload: {
+    clinicName: string;
+    clinicPhone: string;
+    whatsappPhone: string;
+    address: string;
+  }) {
+    try {
+      const updated = await updateClinicSettings(payload);
+      setClinicSettings(updated);
+      showToast('success', 'Datos de contacto y WhatsApp del consultorio guardados.');
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo guardar la configuración.');
+    }
+  }
+
   return (
     <div>
       <header className="topbar">
@@ -742,7 +875,7 @@ export function App() {
               <Activity size={20} />
             </div>
             <div>
-              <span className="brand-name">CitaMed</span>
+              <span className="brand-name">{clinicSettings.clinicName || 'CitaMed'}</span>
               <span className="brand-sub">Consultorio y Agenda Clínica</span>
             </div>
           </a>
@@ -756,6 +889,11 @@ export function App() {
             >
               <Calendar size={16} />
               Agenda
+              {canOperateReception && pendingAppointments.length > 0 && (
+                <span className="badge badge-pendiente" style={{ padding: '0.08rem 0.45rem' }}>
+                  {pendingAppointments.length}
+                </span>
+              )}
             </button>
             <button
               id="nav-mis-citas"
@@ -833,9 +971,20 @@ export function App() {
       <main className="container">
         {toast && (
           <div className={`alert ${toast.type === 'success' ? 'alert-success' : 'alert-error'}`} role="alert">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
               <CheckCircle2 size={17} />
               <span>{toast.message}</span>
+              {toast.whatsappUrl && (
+                <a
+                  href={toast.whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-whatsapp btn-sm"
+                >
+                  <MessageCircle size={14} />
+                  Enviar confirmación por WhatsApp
+                </a>
+              )}
             </div>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setToast(null)}>
               Cerrar
@@ -868,24 +1017,46 @@ export function App() {
             <div className="page-header">
               <div>
                 <h1 className="page-title">
-                  {canOperateReception ? 'Agenda del Consultorio' : 'Agenda de Citas Médicas'}
+                  {canOperateReception ? 'Agenda del Consultorio' : 'Horarios Disponibles'}
                 </h1>
                 <p className="page-subtitle">
                   {canOperateReception
-                    ? 'Calendario en vivo por día o semana: agenda por teléfono, arrastra citas con Drag & Drop y sincroniza con Google Calendar.'
-                    : 'Consulta disponibilidad por especialidad y día, reserva citas únicas o recurrentes y arrastra tus citas para reagendar.'}
+                    ? 'Registra citas por llamada o presenciales (sin requerir correo), aprueba solicitudes en línea, arrastra citas con Drag & Drop y envía confirmaciones por WhatsApp o Google Calendar.'
+                    : 'Consulta los horarios libres en tiempo real y envía tu solicitud de cita para que recepción te la confirme.'}
                 </p>
               </div>
               {!canOperateReception && (
-                <div className="privacy-note">
-                  <Shield size={15} color="var(--brand)" />
-                  <span>Los datos de otros pacientes nunca son visibles</span>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  {clinicSettings.clinicPhone && (
+                    <a
+                      href={`tel:${clinicSettings.clinicPhone.replace(/[^\d+]/g, '')}`}
+                      className="privacy-note tabular"
+                      style={{ textDecoration: 'none', fontWeight: 600 }}
+                    >
+                      <Phone size={14} color="var(--brand)" />
+                      <span>Citas por llamada: {clinicSettings.clinicPhone}</span>
+                    </a>
+                  )}
+                  <div className="privacy-note">
+                    <Shield size={15} color="var(--brand)" />
+                    <span>Privacidad protegida</span>
+                  </div>
                 </div>
               )}
             </div>
 
             {canOperateReception && (
               <>
+                <PendingRequestsInbox
+                  pendingAppointments={pendingAppointments}
+                  clinicSettings={clinicSettings}
+                  onConfirm={handleConfirmPendingRequest}
+                  onReschedule={(appt) => setRescheduleTarget(appt)}
+                  onReject={async (id) => {
+                    await handleAdminUpdateAppointment(id, { status: 'cancelada' });
+                  }}
+                />
+
                 <div className="gcal-bar">
                   <div className="gcal-bar-info">
                     <div className="gcal-bar-title">
@@ -895,8 +1066,8 @@ export function App() {
                     </div>
                     <p className="gcal-bar-desc">
                       {calendarConnected
-                        ? 'Al crear o mover una cita con Drag & Drop podrás actualizar el evento en Google Calendar y notificar al paciente.'
-                        : 'Conecta Google Calendar para enviar invitaciones automáticas a pacientes y sincronizar cambios de hora.'}
+                        ? 'Al confirmar o mover una cita con Drag & Drop podrás actualizar el evento en Google Calendar y notificar a los involucrados.'
+                        : 'Conecta Google Calendar para enviar invitaciones automáticas a pacientes con correo y mantener sincronizada la agenda del médico.'}
                     </p>
                   </div>
                   <div className="gcal-bar-actions">
@@ -945,6 +1116,7 @@ export function App() {
 
             <DragDropCalendar
               userMode={calendarUserMode}
+              clinicSettings={clinicSettings}
               specialties={specialties}
               selectedDate={selectedDate}
               onSelectedDateChange={setSelectedDate}
@@ -980,7 +1152,7 @@ export function App() {
               <div>
                 <h1 className="page-title">Mis Citas Médicas</h1>
                 <p className="page-subtitle">
-                  Revisa tus reservas activas, reagenda a otro horario disponible, agrégalas a tu Google Calendar o cancela cuando lo necesites.
+                  Revisa el estado de tus solicitudes y citas confirmadas, solicita cambio de horario o cancela cuando lo necesites.
                 </p>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => setActiveTab('agenda')}>
@@ -1010,7 +1182,7 @@ export function App() {
               <div>
                 <h1 className="page-title">Gestión del Consultorio</h1>
                 <p className="page-subtitle">
-                  Filtra el listado histórico de citas, bloquea horarios de atención y administra los correos autorizados de recepción.
+                  Filtra el listado histórico de citas, bloquea horarios, administra el equipo de recepción y configura el teléfono y WhatsApp del consultorio.
                 </p>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => setActiveTab('agenda')}>
@@ -1021,6 +1193,8 @@ export function App() {
 
             <AdminPanel
               isAdmin={isAdmin}
+              clinicSettings={clinicSettings}
+              onSaveClinicSettings={handleSaveClinicSettings}
               specialties={specialties}
               appointments={adminAppointments}
               loadingAppointments={loadingAdminAppts}
@@ -1051,6 +1225,7 @@ export function App() {
           date={bookingSlot.date}
           time={bookingSlot.time}
           user={user}
+          clinicSettings={clinicSettings}
           authError={authError}
           showOpenInBrowser={showOpenInBrowser}
           standaloneUrl={standaloneUrl}

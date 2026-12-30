@@ -2,6 +2,8 @@ import { auth } from './firebase';
 import type {
   Appointment,
   AppointmentStatus,
+  BookingChannel,
+  ClinicSettings,
   RecurrenceType,
   SlotConflict,
   StaffMember,
@@ -72,6 +74,7 @@ export async function createAppointment(payload: {
   reason: string;
   adminNotes?: string;
   onBehalfOf?: boolean;
+  bookingChannel?: BookingChannel;
   recurrence?: RecurrenceType;
   occurrences?: number;
   skipConflicts?: boolean;
@@ -203,4 +206,20 @@ export async function removeStaffMember(email: string): Promise<void> {
     headers,
   });
   await parseResponse<{ ok: boolean }>(res);
+}
+
+export async function updateClinicSettings(payload: {
+  clinicName: string;
+  clinicPhone: string;
+  whatsappPhone: string;
+  address: string;
+}): Promise<ClinicSettings> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/settings', {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ settings: ClinicSettings }>(res);
+  return data.settings;
 }

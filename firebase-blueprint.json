@@ -1,5 +1,37 @@
 {
   "entities": {
+    "ClinicSettings": {
+      "title": "Configuración Pública del Consultorio",
+      "description": "Información de contacto del consultorio (nombre, teléfono para llamadas, WhatsApp de recepción y dirección) visible en la vista pública.",
+      "type": "object",
+      "properties": {
+        "clinicName": {
+          "type": "string",
+          "description": "Nombre comercial del consultorio",
+          "maxLength": 100
+        },
+        "clinicPhone": {
+          "type": "string",
+          "description": "Teléfono principal para solicitudes por llamada",
+          "maxLength": 30
+        },
+        "whatsappPhone": {
+          "type": "string",
+          "description": "Número de WhatsApp de recepción con código de país (ej. +502 5555-1234)",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "description": "Dirección física o referencia del consultorio",
+          "maxLength": 180
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Marca temporal ISO de última actualización"
+        }
+      },
+      "required": ["clinicName", "clinicPhone", "whatsappPhone", "address", "updatedAt"]
+    },
     "Specialty": {
       "title": "Especialidad Médica",
       "description": "Catálogo público de especialidades médicas, profesional asignado y horario de atención.",
@@ -61,7 +93,7 @@
     },
     "StaffMember": {
       "title": "Personal de Recepción / Secretaria",
-      "description": "Correos autorizados por el administrador para operar el calendario de recepción, agendar por teléfono y reagendar citas.",
+      "description": "Correos autorizados por el administrador para operar el calendario de recepción, agendar por llamada y confirmar citas.",
       "type": "object",
       "properties": {
         "email": {
@@ -137,12 +169,12 @@
     },
     "Appointment": {
       "title": "Cita Médica",
-      "description": "Reserva médica privada con soporte de reagendamiento, recurrencia y enlace a evento de Google Calendar.",
+      "description": "Reserva médica privada con soporte de solicitudes pendientes, agendado por llamada sin correo, reagendamiento, recurrencia y enlace a Google Calendar.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "UID de Firebase Auth del creador o paciente",
+          "description": "UID de Firebase Auth del paciente o prefijo recepcion:<uid> para citas registradas por recepción",
           "maxLength": 128
         },
         "patientName": {
@@ -152,7 +184,7 @@
         },
         "patientEmail": {
           "type": "string",
-          "description": "Correo electrónico del paciente en minúsculas",
+          "description": "Correo electrónico del paciente en minúsculas (opcional en citas por llamada/presencial)",
           "maxLength": 160
         },
         "patientPhone": {
@@ -214,6 +246,11 @@
           "description": "Origen de la reserva: paciente o recepcion",
           "pattern": "^(paciente|recepcion)$"
         },
+        "bookingChannel": {
+          "type": "string",
+          "description": "Canal por el que se solicitó la cita: web, llamada, whatsapp o presencial",
+          "pattern": "^(web|llamada|whatsapp|presencial)$"
+        },
         "bookedByEmail": {
           "type": "string",
           "description": "Correo de quien registró la cita",
@@ -269,6 +306,7 @@
         "reason",
         "status",
         "bookedByRole",
+        "bookingChannel",
         "recurrence",
         "seriesId",
         "occurrenceIndex",
@@ -279,6 +317,10 @@
     }
   },
   "firestore": {
+    "/clinicSettings/{settingId}": {
+      "schema": "ClinicSettings",
+      "description": "Datos públicos de contacto del consultorio (solo lectura puntual del doc default; escritura exclusiva de administrador vía backend)."
+    },
     "/specialties/{specialtyId}": {
       "schema": "Specialty",
       "description": "Catálogo público de especialidades médicas (lectura pública, escritura restringida a administrador/backend)."
