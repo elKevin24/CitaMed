@@ -16,6 +16,7 @@ import type { Appointment, ClinicSettings, Specialty } from '../types';
 import { formatShortDate } from '../utils/schedule';
 import {
   buildEmergencyClosureWhatsAppUrl,
+  buildPatientEmailConfirmationUrl,
   buildPatientWhatsAppConfirmationUrl,
 } from '../utils/whatsapp';
 
@@ -89,6 +90,10 @@ export function PendingRequestsInbox({
                   appt.closureReason || 'Imprevisto del médico'
                 )
               : buildPatientWhatsAppConfirmationUrl(appt, clinicSettings, duration);
+          const emailUrl =
+            kind === 'pending'
+              ? buildPatientEmailConfirmationUrl(appt, clinicSettings, duration)
+              : null;
 
           return (
             <article key={appt.id} className="pending-item">
@@ -154,8 +159,14 @@ export function PendingRequestsInbox({
                       onClick={() => void runAction(appt.id, () => onConfirm(appt, 'gcal'))}
                     >
                       <CalendarCheck2 size={14} />
-                      Confirmar + GCal
+                      {appt.patientEmail ? 'Confirmar + GCal (correo)' : 'Confirmar + GCal'}
                     </button>
+                    {emailUrl && (
+                      <a href={emailUrl} className="btn btn-secondary btn-sm">
+                        <Mail size={14} />
+                        Correo
+                      </a>
+                    )}
                   </>
                 )}
                 {kind === 'reschedule' && waUrl && (

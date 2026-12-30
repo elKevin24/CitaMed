@@ -34,7 +34,10 @@ import {
   getWeekDays,
   isPastSlot,
 } from '../utils/schedule';
-import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
+import {
+  buildPatientEmailConfirmationUrl,
+  buildPatientWhatsAppConfirmationUrl,
+} from '../utils/whatsapp';
 
 interface DragDropCalendarProps {
   isStaff: boolean;
@@ -735,10 +738,26 @@ export function DragDropCalendar({
                       <MessageCircle size={14} /> WhatsApp + enlace Calendar
                     </a>
                   )}
+                  {buildPatientEmailConfirmationUrl(
+                    detailAppt,
+                    clinicSettings,
+                    specialties.find((s) => s.id === detailAppt.specialtyId)?.durationMinutes || 30
+                  ) && (
+                    <a
+                      href={buildPatientEmailConfirmationUrl(
+                        detailAppt,
+                        clinicSettings,
+                        specialties.find((s) => s.id === detailAppt.specialtyId)?.durationMinutes || 30
+                      )!}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      <Mail size={14} /> Enviar por correo
+                    </a>
+                  )}
                   {onRequestCalendarSync && (
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRequestCalendarSync(detailAppt)}>
                       <CalendarCheck2 size={14} />
-                      {detailAppt.googleCalendarEventId ? 'Actualizar en Calendar' : 'Enviar a Google Calendar'}
+                      {detailAppt.googleCalendarEventId ? 'Actualizar en Calendar' : 'Invitar por Google Calendar'}
                     </button>
                   )}
                   {detailAppt.googleCalendarEventId && onRequestCalendarDelete && (

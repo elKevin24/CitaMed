@@ -11,12 +11,17 @@ export function normalizeWhatsAppDigits(rawPhone: string): string {
 
 export function buildClinicWhatsAppRequestUrl(
   settings: ClinicSettings,
-  target: { specialty: Specialty; date: string; time: string }
+  target: { specialty: Specialty; date: string; time: string; requestId?: string; patientName?: string }
 ): string | null {
   const digits = normalizeWhatsAppDigits(settings.whatsappPhone);
   if (!digits) return null;
   const clinic = settings.clinicName || 'CitaMed';
-  const text = `Hola ${clinic}, vi disponible este horario en la agenda y me gustaría solicitar una cita:\n• Especialidad: ${target.specialty.name} (${target.specialty.doctorName})\n• Fecha: ${formatLongDate(target.date)}\n• Hora: ${target.time}\n\n¿Me podrían confirmar disponibilidad?`;
+  const refLine = target.requestId ? `\n• Referencia: #${target.requestId.slice(0, 8)}` : '';
+  const nameLine = target.patientName ? `\n• Paciente: ${target.patientName}` : '';
+  const intro = target.requestId
+    ? `Hola ${clinic}, acabo de registrar una solicitud en la página web y me gustaría confirmarla:`
+    : `Hola ${clinic}, vi disponible este horario en la agenda y me gustaría solicitar una cita:`;
+  const text = `${intro}${refLine}${nameLine}\n• Especialidad: ${target.specialty.name} (${target.specialty.doctorName})\n• Fecha: ${formatLongDate(target.date)}\n• Hora: ${target.time}\n\n¿Me podrían confirmar disponibilidad?`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
@@ -38,6 +43,23 @@ export function buildPatientWhatsAppConfirmationUrl(
 
   const text = `Hola ${appointment.patientName}, confirmamos tu cita en ${clinic}:\n• Especialidad: ${appointment.specialtyName}\n• Médico: ${appointment.doctorName}\n• Fecha: ${formatLongDate(appointment.date)}\n• Hora: ${appointment.time}${seriesLine}${addressLine}${notesLine}\n\nGuardar en tu Google Calendar:\n${calendarUrl}\n\nSi necesitas reprogramar, avísanos por este medio.`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
+export function buildPatientEmailConfirmationUrl(
+  appointment: Appointment,
+  settings: ClinicSettings,
+  durationMinutes = 30
+): string | null {
+  const email = (appointment.patientEmail || '').trim();
+  if (!email || !email.includes('@')) return null;
+  const clinic = settings.clinicName || 'CitaMed';
+  const calendarUrl = buildAddToCalendarTemplateUrl(appointment, durationMinutes);
+  const addressLine = settings.address ? `\nDirección: ${settings.address}` : '';
+  const notesLine = appointment.adminNotes ? `\nIndicaciones: ${appointment.adminNotes}` : '';
+  const phoneLine = settings.clinicPhone ? `\nTeléfono del consultorio: ${settings.clinicPhone}` : '';
+  const subject = `Confirmación de cita · ${appointment.specialtyName} (${appointment.date} ${appointment.time})`;
+  const body = `Hola ${appointment.patientName},\n\nConfirmamos tu cita médica en ${clinic}:\n\nEspecialidad: ${appointment.specialtyName}\nMédico: ${appointment.doctorName}\nFecha: ${formatLongDate(appointment.date)}\nHora: ${appointment.time} (${durationMinutes} min)${addressLine}${notesLine}${phoneLine}\n\nAgregar a tu Google Calendar con un clic:\n${calendarUrl}\n\nSi necesitas reprogramar o cancelar, por favor respóndenos por este medio.`;
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }
 
 export function buildEmergencyClosureWhatsAppUrl(

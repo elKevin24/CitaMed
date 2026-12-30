@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  CalendarPlus,
   CheckCircle2,
   Clock,
   MessageCircle,
@@ -12,7 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { ApiConflictError, searchPatients } from '../api';
+import { buildAddToCalendarTemplateUrl } from '../services/googleCalendar';
 import type {
+  Appointment,
   BookingChannel,
   ClinicSettings,
   PatientSuggestion,
@@ -44,7 +47,7 @@ interface BookingModalProps {
     recurrence: RecurrenceType;
     occurrences: number;
     skipConflicts: boolean;
-  }) => Promise<void>;
+  }) => Promise<{ publicRequestId?: string } | void>;
 }
 
 export function BookingModal({
@@ -68,6 +71,13 @@ export function BookingModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflicts, setConflicts] = useState<SlotConflict[]>([]);
+  const [submittedRequest, setSubmittedRequest] = useState<{
+    id: string;
+    patientName: string;
+    patientEmail: string;
+    patientPhone: string;
+    reason: string;
+  } | null>(null);
 
   // Autocomplete for reception/doctor mode (zero duplicated data: queries scoped /appointments)
   const [suggestions, setSuggestions] = useState<PatientSuggestion[]>([]);
@@ -136,7 +146,7 @@ export function BookingModal({
 
     setSubmitting(true);
     try {
-      await onConfirm({
+      const result = await onConfirm({
         patientName: trimmedName,
         patientEmail: trimmedEmail,
         patientPhone: trimmedPhone,
@@ -147,6 +157,15 @@ export function BookingModal({
         occurrences: recurrence === 'unica' ? 1 : occurrences,
         skipConflicts,
       });
+      if (!isReception && result && result.publicRequestId) {
+        setSubmittedRequest({
+          id: result.publicRequestId,
+          patientName: trimmedName,
+          patientEmail: trimmedEmail,
+          patientPhone: trimmedPhone,
+          reason: trimmedReason,
+        });
+      }
     } catch (err) {
       if (err instanceof ApiConflictError) {
         setError(err.message);
@@ -157,6 +176,116 @@ export function BookingModal({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (submittedRequest) {
+    const tempAppt: Appointment = {
+      id: submittedRequest.id,
+      ownerId: 'public:web',
+      patientName: submittedRequest.patientName,
+      patientEmail: submittedRequest.patientEmail,
+      patientPhone: submittedRequest.patientPhone,
+      specialtyId: specialty.id,
+      specialtyName: specialty.name,
+      doctorName: specialty.doctorName,
+      date,
+      time,
+      slotId: '',
+      reason: submittedRequest.reason,
+      status: 'pendiente',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const calendarUrl = buildAddToCalendarTemplateUrl(tempAppt, specialty.durationMinutes || 30);
+    const confirmWaUrl = buildClinicWhatsAppRequestUrl(clinicSettings, {
+      specialty,
+      date,
+      time,
+      requestId: submittedRequest.id,
+      patientName: submittedRequest.patientName,
+    });
+
+    return (
+      <div
+        className="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="booking-confirmed-title"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="modal" style={{ maxWidth: 520 }}>
+          <div className="modal-header">
+            <h3 id="booking-confirmed-title" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <CheckCircle2 size={18} color="var(--brand)" />
+              Solicitud registrada
+            </h3>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Cerrar ventana">
+              <X size={18} />
+            </button>
+          </div>
+          <div className="modal-body">
+            <div className="alert alert-success" style={{ marginBottom: 0 }}>
+              <div>
+                Tu horario quedó apartado como <strong>Pendiente</strong> (referencia{' '}
+                <strong className="tabular">#{submittedRequest.id.slice(0, 8)}</strong>).{' '}
+                {submittedRequest.patientEmail ? (
+                  <>
+                    Cuando recepción confirme tu cita, te enviaremos la invitación oficial de Google Calendar a{' '}
+                    <strong>{submittedRequest.patientEmail}</strong>.
+                  </>
+                ) : (
+                  <>Recepción te enviará la confirmación por WhatsApp o llamada.</>
+                )}
+              </div>
+            </div>
+
+            <div className="booking-summary">
+              <div className="booking-summary-title">{specialty.name}</div>
+              <div className="booking-summary-meta">
+                <Stethoscope size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
+                {specialty.doctorName}
+              </div>
+              <div className="booking-summary-meta tabular">
+                <Calendar size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
+                {formatLongDate(date)} ·{' '}
+                <Clock size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 3 }} />
+                {time} ({specialty.durationMinutes} min)
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <a
+                href={calendarUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-primary btn-sm"
+              >
+                <CalendarPlus size={15} />
+                Agregar recordatorio a Google Calendar
+              </a>
+              {confirmWaUrl && (
+                <a
+                  href={confirmWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-whatsapp btn-sm"
+                >
+                  <MessageCircle size={15} />
+                  Avisar por WhatsApp a recepción
+                </a>
+              )}
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Listo
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (

@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   LogIn,
   LogOut,
+  Mail,
   MessageCircle,
   Phone,
   Settings,
@@ -86,7 +87,10 @@ import type {
   UserProfile,
 } from './types';
 import { addDaysIso, formatLongDate, getTodayIso, getWeekStartIso } from './utils/schedule';
-import { buildPatientWhatsAppConfirmationUrl } from './utils/whatsapp';
+import {
+  buildPatientEmailConfirmationUrl,
+  buildPatientWhatsAppConfirmationUrl,
+} from './utils/whatsapp';
 
 type ViewTab = 'agenda' | 'gestion';
 
@@ -154,6 +158,8 @@ export function App() {
     type: 'success' | 'error';
     message: string;
     whatsappUrl?: string | null;
+    emailUrl?: string | null;
+    calendarAppt?: Appointment | null;
   } | null>(null);
 
   const bootstrapCalledRef = useRef(false);
@@ -174,13 +180,25 @@ export function App() {
     ? 'Secretaria / Recepción'
     : 'Sin acceso interno';
 
-  function showToast(type: 'success' | 'error', message: string, whatsappUrl?: string | null) {
-    setToast({ type, message, whatsappUrl });
+  function showToast(
+    type: 'success' | 'error',
+    message: string,
+    whatsappUrl?: string | null,
+    options?: { emailUrl?: string | null; calendarAppt?: Appointment | null }
+  ) {
+    setToast({
+      type,
+      message,
+      whatsappUrl,
+      emailUrl: options?.emailUrl,
+      calendarAppt: options?.calendarAppt,
+    });
   }
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(null), toast.whatsappUrl ? 10000 : 5500);
+    const hasActions = Boolean(toast.whatsappUrl || toast.emailUrl || toast.calendarAppt);
+    const timer = window.setTimeout(() => setToast(null), hasActions ? 14000 : 5500);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -534,7 +552,7 @@ export function App() {
     recurrence: RecurrenceType;
     occurrences: number;
     skipConflicts: boolean;
-  }) {
+  }): Promise<{ publicRequestId?: string } | void> {
     if (!bookingSlot) return;
     if (bookingSlot.mode === 'public') {
       const res = await createPublicAppointmentRequest({
@@ -548,12 +566,7 @@ export function App() {
         recurrence: payload.recurrence,
         occurrences: payload.occurrences,
       });
-      setBookingSlot(null);
-      showToast(
-        'success',
-        `Solicitud enviada (${res.request.specialtyName} · ${res.request.date} ${res.request.time}). Recepción te enviará la confirmación por WhatsApp o correo.`
-      );
-      return;
+      return { publicRequestId: res.request.id };
     }
 
     const res = await createAppointment({
@@ -564,13 +577,15 @@ export function App() {
     });
     const duration = bookingSlot.specialty.durationMinutes || 30;
     const waUrl = buildPatientWhatsAppConfirmationUrl(res.appointment, clinicSettings, duration);
+    const emailUrl = buildPatientEmailConfirmationUrl(res.appointment, clinicSettings, duration);
     setBookingSlot(null);
     showToast(
       'success',
       res.appointments.length > 1
         ? `Serie confirmada: ${res.appointments.length} citas para ${res.appointment.patientName}.`
         : `Cita confirmada para ${res.appointment.patientName} (${res.appointment.date} · ${res.appointment.time}).`,
-      waUrl
+      waUrl,
+      { emailUrl, calendarAppt: res.appointment }
     );
     if (calendarConnected) queueCalendarSyncAction(res.appointment);
   }
@@ -714,6 +729,25 @@ export function App() {
                   <MessageCircle size={14} /> WhatsApp + enlace Calendar
                 </a>
               )}
+              {toast.emailUrl && (
+                <a href={toast.emailUrl} className="btn btn-secondary btn-sm">
+                  <Mail size={14} /> Enviar por correo
+                </a>
+              )}
+              {toast.calendarAppt && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const target = toast.calendarAppt!;
+                    setToast(null);
+                    queueCalendarSyncAction(target);
+                  }}
+                >
+                  <CalendarCheck2 size={14} />
+                  {toast.calendarAppt.googleCalendarEventId ? 'Actualizar GCal' : 'Invitar por GCal'}
+                </button>
+              )}
             </div>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setToast(null)}>Cerrar</button>
           </div>
@@ -772,7 +806,16 @@ export function App() {
                     const updated = await adminUpdateAppointment(appt.id, { status: 'confirmada' });
                     const duration = specialties.find((s) => s.id === appt.specialtyId)?.durationMinutes || 30;
                     const waUrl = buildPatientWhatsAppConfirmationUrl(updated, clinicSettings, duration);
-                    showToast('success', `Cita de ${updated.patientName} confirmada.`, after !== 'whatsapp' ? waUrl : null);
+                    const emailUrl = buildPatientEmailConfirmationUrl(updated, clinicSettings, duration);
+                    showToast(
+                      'success',
+                      `Cita de ${updated.patientName} confirmada.`,
+                      after !== 'whatsapp' ? waUrl : null,
+                      {
+                        emailUrl: after !== 'gcal' ? emailUrl : null,
+                        calendarAppt: after !== 'gcal' ? updated : null,
+                      }
+                    );
                     if (after === 'whatsapp' && waUrl) window.open(waUrl, '_blank', 'noopener,noreferrer');
                     if (after === 'gcal') queueCalendarSyncAction(updated);
                   }}

@@ -40,7 +40,10 @@ import {
   getStatusLabel,
   getTodayIso,
 } from '../utils/schedule';
-import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
+import {
+  buildPatientEmailConfirmationUrl,
+  buildPatientWhatsAppConfirmationUrl,
+} from '../utils/whatsapp';
 import { TeamApprovalsPanel } from './TeamApprovalsPanel';
 
 interface AdminPanelProps {
@@ -437,6 +440,7 @@ export function AdminPanel({
                 const isRecurring = Boolean(appt.seriesId && (appt.occurrenceTotal || 1) > 1);
                 const duration = specialties.find((s) => s.id === appt.specialtyId)?.durationMinutes || 30;
                 const waUrl = buildPatientWhatsAppConfirmationUrl(appt, clinicSettings, duration);
+                const emailUrl = buildPatientEmailConfirmationUrl(appt, clinicSettings, duration);
                 return (
                   <article key={appt.id} className="appointment-row">
                     <div className="appointment-main">
@@ -515,6 +519,11 @@ export function AdminPanel({
                         {waUrl && appt.status !== 'cancelada' && (
                           <a href={waUrl} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp btn-sm">
                             <MessageCircle size={14} /> WhatsApp
+                          </a>
+                        )}
+                        {emailUrl && appt.status !== 'cancelada' && (
+                          <a href={emailUrl} className="btn btn-secondary btn-sm">
+                            <Mail size={14} /> Correo
                           </a>
                         )}
                         {appt.status !== 'completada' && appt.status !== 'cancelada' && (
