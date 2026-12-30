@@ -140,6 +140,7 @@ export function App() {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const bootstrapCalledRef = useRef(false);
+  const autoOpenedAdminRef = useRef(false);
   const isAdmin = isAdminEmail(user?.email, user?.emailVerified);
   const canOperateReception = isAdmin || isStaffRole;
   const upcomingDates = useMemo(() => getUpcomingDates(10), []);
@@ -175,6 +176,7 @@ export function App() {
       setAuthReady(true);
       setAuthError(null);
       if (!nextUser) {
+        autoOpenedAdminRef.current = false;
         clearAccessToken();
         setCalendarConnected(false);
         setIsStaffRole(false);
@@ -186,9 +188,18 @@ export function App() {
         return;
       }
 
+      if (isAdminEmail(nextUser.email, nextUser.emailVerified) && !autoOpenedAdminRef.current) {
+        autoOpenedAdminRef.current = true;
+        setActiveTab('admin');
+      }
+
       void fetchCurrentUserProfile()
         .then((profile) => {
           setIsStaffRole(profile.isStaff);
+          if ((profile.isAdmin || profile.isStaff) && !autoOpenedAdminRef.current) {
+            autoOpenedAdminRef.current = true;
+            setActiveTab('admin');
+          }
         })
         .catch(() => {
           setIsStaffRole(false);

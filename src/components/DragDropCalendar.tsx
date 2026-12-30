@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRightLeft,
   Ban,
   Calendar,
   CalendarCheck2,
@@ -75,7 +76,10 @@ export function DragDropCalendar({
   onRequestCalendarDelete,
 }: DragDropCalendarProps) {
   const [draggingAppt, setDraggingAppt] = useState<Appointment | null>(null);
+  const draggingApptRef = useRef<Appointment | null>(null);
+  const [pickingMoveAppt, setPickingMoveAppt] = useState<Appointment | null>(null);
   const [hoverCellKey, setHoverCellKey] = useState<string | null>(null);
+  const [touchGhost, setTouchGhost] = useState<{ x: number; y: number; label: string } | null>(null);
   const [movingApptId, setMovingApptId] = useState<string | null>(null);
   const [detailApptId, setDetailApptId] = useState<string | null>(null);
   const [notesDraft, setNotesDraft] = useState<string>('');
@@ -105,7 +109,6 @@ export function DragDropCalendar({
         selectedSpecialty.durationMinutes
       );
     }
-    // Union of all specialty hours for day view
     return generateTimeSlots(8, 17, 30);
   }, [calendarMode, selectedSpecialty]);
 
@@ -114,7 +117,10 @@ export function DragDropCalendar({
     [appointments, detailApptId]
   );
 
+  const activeMoveAppt = draggingAppt || pickingMoveAppt;
+
   function openDetail(appt: Appointment) {
+    if (pickingMoveAppt) return;
     setDetailApptId(appt.id);
     setNotesDraft(appt.adminNotes || '');
   }
@@ -124,13 +130,11 @@ export function DragDropCalendar({
     return valid.includes(time);
   }
 
-  async function handleCellDrop(target: { specialty: Specialty; date: string; time: string }) {
-    setHoverCellKey(null);
-    if (!draggingAppt) return;
-    const appt = draggingAppt;
-    setDraggingAppt(null);
-
-    const targetSlotId = buildSlotId(target.specialty.id, target.date, target.time);
+  async function executeMove(
+    appt: Appointment,
+    target: { specialtyId: string; date: string; time: string }
+  ) {
+    const targetSlotId = buildSlotId(target.specialtyId, target.date, target.time);
     if (targetSlotId === appt.slotId) return;
     if (slotMap.has(targetSlotId) || activeAppointmentsBySlot.has(targetSlotId)) return;
 
@@ -139,12 +143,74 @@ export function DragDropCalendar({
       await onDropReschedule(appt, {
         date: target.date,
         time: target.time,
-        specialtyId: target.specialty.id,
+        specialtyId: target.specialtyId,
       });
     } finally {
       setMovingApptId(null);
     }
   }
+
+  async function handleCellDrop(
+    target: { specialty: Specialty; date: string; time: string },
+    droppedId?: string
+  ) {
+    setHoverCellKey(null);
+    const appt =
+      draggingApptRef.current ||
+      draggingAppt ||
+      (droppedId ? appointments.find((a) => a.id === droppedId) || null : null);
+    draggingApptRef.current = null;
+    setDraggingAppt(null);
+    setPickingMoveAppt(null);
+    if (!appt) return;
+
+    await executeMove(appt, {
+      specialtyId: target.specialty.id,
+      date: target.date,
+      time: target.time,
+    });
+  }
+
+  // Touch drag support via pointer events on the drag grip handle
+  useEffect(() => {
+    if (!touchGhost) return undefined;
+
+    function handlePointerMove(e: PointerEvent) {
+      setTouchGhost((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null));
+      const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const cellEl = el?.closest('[data-cal-cell]') as HTMLElement | null;
+      const cellKey = cellEl?.getAttribute('data-cal-cell') || null;
+      setHoverCellKey(cellKey);
+    }
+
+    function handlePointerUp(e: PointerEvent) {
+      const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      const cellEl = el?.closest('[data-cal-cell]') as HTMLElement | null;
+      const cellKey = cellEl?.getAttribute('data-cal-cell') || null;
+      const appt = draggingApptRef.current;
+
+      setTouchGhost(null);
+      setHoverCellKey(null);
+      draggingApptRef.current = null;
+      setDraggingAppt(null);
+
+      if (appt && cellKey) {
+        const [specialtyId, date, time] = cellKey.split('|');
+        if (specialtyId && date && time) {
+          void executeMove(appt, { specialtyId, date, time });
+        }
+      }
+    }
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  });
 
   function renderCell(spec: Specialty, dateIso: string, time: string) {
     const cellKey = `${spec.id}|${dateIso}|${time}`;
@@ -164,57 +230,106 @@ export function DragDropCalendar({
     const isBlocked = slotEntry?.status === 'blocked' && !appt;
     const isOccupied = Boolean(appt || slotEntry);
     const isDragTarget = hoverCellKey === cellKey;
-    const canDropHere =
-      Boolean(draggingAppt) &&
-      !isOccupied &&
-      draggingAppt?.slotId !== slotId;
+    const canDropHere = Boolean(activeMoveAppt) && !isOccupied && activeMoveAppt?.slotId !== slotId;
 
     return (
       <div
         key={cellKey}
-        className={`cal-cell ${isDragTarget && canDropHere ? 'cal-cell-drop-ok' : ''} ${
-          isDragTarget && draggingAppt && !canDropHere ? 'cal-cell-drop-blocked' : ''
-        } ${isBlocked ? 'cal-cell-blocked' : ''}`}
+        data-cal-cell={cellKey}
+        className={`cal-cell ${
+          isDragTarget && canDropHere
+            ? 'cal-cell-drop-ok'
+            : pickingMoveAppt && canDropHere
+            ? 'cal-cell-pick-available'
+            : ''
+        } ${isDragTarget && activeMoveAppt && !canDropHere ? 'cal-cell-drop-blocked' : ''} ${
+          isBlocked ? 'cal-cell-blocked' : ''
+        }`}
+        onDragEnter={(e) => {
+          if (!draggingApptRef.current) return;
+          e.preventDefault();
+          setHoverCellKey(cellKey);
+        }}
         onDragOver={(e) => {
-          if (!draggingAppt) return;
+          if (!draggingApptRef.current) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = canDropHere ? 'move' : 'none';
           if (hoverCellKey !== cellKey) setHoverCellKey(cellKey);
         }}
-        onDragLeave={() => {
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
           if (hoverCellKey === cellKey) setHoverCellKey(null);
         }}
         onDrop={(e) => {
           e.preventDefault();
-          void handleCellDrop({ specialty: spec, date: dateIso, time });
+          const droppedId = e.dataTransfer.getData('text/plain');
+          void handleCellDrop({ specialty: spec, date: dateIso, time }, droppedId);
         }}
       >
         {appt ? (
           <div
             draggable={appt.status !== 'completada' && movingApptId !== appt.id}
             onDragStart={(e) => {
-              if (appt.status === 'completada') return;
+              if (appt.status === 'completada') {
+                e.preventDefault();
+                return;
+              }
               e.dataTransfer.effectAllowed = 'move';
               e.dataTransfer.setData('text/plain', appt.id);
+              draggingApptRef.current = appt;
               setDraggingAppt(appt);
+              setPickingMoveAppt(null);
             }}
             onDragEnd={() => {
+              draggingApptRef.current = null;
               setDraggingAppt(null);
               setHoverCellKey(null);
             }}
             onClick={() => openDetail(appt)}
             className={`cal-appt-card cal-appt-${appt.status} ${
-              draggingAppt?.id === appt.id ? 'cal-appt-dragging' : ''
+              draggingAppt?.id === appt.id || pickingMoveAppt?.id === appt.id
+                ? 'cal-appt-dragging'
+                : ''
             }`}
             title="Arrastra a otro horario para reagendar o haz clic para ver detalles"
           >
             <div className="cal-appt-top">
-              <span className="cal-appt-grip" aria-hidden="true">
-                <GripVertical size={13} />
+              <span
+                className="cal-appt-grip"
+                aria-hidden="true"
+                onPointerDown={(e) => {
+                  if (e.pointerType !== 'touch' || appt.status === 'completada') return;
+                  e.stopPropagation();
+                  draggingApptRef.current = appt;
+                  setDraggingAppt(appt);
+                  setTouchGhost({
+                    x: e.clientX,
+                    y: e.clientY,
+                    label: `${appt.patientName} (${appt.time})`,
+                  });
+                }}
+              >
+                <GripVertical size={14} />
               </span>
-              <span className="cal-appt-name">{appt.patientName}</span>
+              <span className="cal-appt-name">
+                {movingApptId === appt.id ? 'Moviendo...' : appt.patientName}
+              </span>
               {appt.googleCalendarEventId && (
                 <CalendarCheck2 size={13} className="cal-sync-icon" aria-label="Sincronizado en Google Calendar" />
+              )}
+              {appt.status !== 'completada' && (
+                <button
+                  type="button"
+                  className="cal-move-icon-btn"
+                  title="Mover a otro horario"
+                  aria-label={`Mover cita de ${appt.patientName}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPickingMoveAppt((prev) => (prev?.id === appt.id ? null : appt));
+                  }}
+                >
+                  <ArrowRightLeft size={12} />
+                </button>
               )}
             </div>
             <div className="cal-appt-meta">
@@ -243,10 +358,24 @@ export function DragDropCalendar({
           <button
             type="button"
             className="cal-empty-btn"
-            onClick={() => onQuickBookSlot({ specialty: spec, date: dateIso, time })}
+            onClick={() => {
+              if (pickingMoveAppt) {
+                const toMove = pickingMoveAppt;
+                setPickingMoveAppt(null);
+                void executeMove(toMove, {
+                  specialtyId: spec.id,
+                  date: dateIso,
+                  time,
+                });
+              } else {
+                onQuickBookSlot({ specialty: spec, date: dateIso, time });
+              }
+            }}
           >
             {isDragTarget && canDropHere ? (
               <span className="cal-drop-hint">Soltar aquí ({time})</span>
+            ) : pickingMoveAppt && canDropHere ? (
+              <span className="cal-drop-hint">Mover aquí ({time})</span>
             ) : (
               <span className="cal-plus-hint">
                 <Plus size={13} /> Agendar
@@ -336,17 +465,40 @@ export function DragDropCalendar({
         </div>
       </div>
 
-      <div className="cal-instructions">
-        <GripVertical size={15} color="var(--brand)" />
-        <span>
-          <strong>Drag &amp; Drop activo:</strong> arrastra cualquier cita de una hora a otra (ej. de <strong>11:00</strong> a <strong>09:00</strong> o <strong>12:00</strong>) para reagendar al instante, o haz clic en un espacio libre para agendar por teléfono.
-        </span>
-      </div>
+      {activeMoveAppt ? (
+        <div className="alert alert-info" style={{ alignItems: 'center', marginBottom: '1rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <ArrowRightLeft size={16} />
+            <span>
+              Moviendo cita de <strong>{activeMoveAppt.patientName}</strong> ({activeMoveAppt.time}) —{' '}
+              {pickingMoveAppt
+                ? 'haz clic en cualquier bloque libre para reubicarla.'
+                : 'suéltala sobre cualquier bloque libre para reagendarla al instante.'}
+            </span>
+          </div>
+          {pickingMoveAppt && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setPickingMoveAppt(null)}
+            >
+              Cancelar movimiento
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="cal-instructions">
+          <GripVertical size={15} color="var(--brand)" />
+          <span>
+            <strong>Drag &amp; Drop activo:</strong> haz clic en cualquier espacio vacío para crear una cita y luego <strong>arrastra la tarjeta</strong> a otra hora (ej. <strong>11:00 → 09:00</strong> o <strong>12:00</strong>), o usa el botón <ArrowRightLeft size={12} style={{ display: 'inline', verticalAlign: '-2px' }} /> para moverla con un toque.
+          </span>
+        </div>
+      )}
 
       <div className="cal-scroll-wrap">
         {calendarMode === 'day' ? (
           <div
-            className="cal-grid"
+            className={`cal-grid ${draggingAppt ? 'cal-grid-dragging' : ''}`}
             style={{
               gridTemplateColumns: `72px repeat(${Math.max(1, specialties.length)}, minmax(175px, 1fr))`,
             }}
@@ -368,7 +520,7 @@ export function DragDropCalendar({
           </div>
         ) : selectedSpecialty ? (
           <div
-            className="cal-grid"
+            className={`cal-grid ${draggingAppt ? 'cal-grid-dragging' : ''}`}
             style={{
               gridTemplateColumns: `72px repeat(${weekDays.length}, minmax(150px, 1fr))`,
             }}
@@ -397,6 +549,19 @@ export function DragDropCalendar({
           </div>
         ) : null}
       </div>
+
+      {touchGhost && (
+        <div
+          className="cal-touch-ghost"
+          style={{
+            left: `${touchGhost.x}px`,
+            top: `${touchGhost.y}px`,
+          }}
+        >
+          <GripVertical size={13} />
+          <span>{touchGhost.label}</span>
+        </div>
+      )}
 
       {detailAppt && (
         <div
