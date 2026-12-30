@@ -13,15 +13,13 @@ import {
   Activity,
   Calendar,
   CalendarCheck,
+  CalendarCheck2,
   CheckCircle2,
-  Clock,
   ExternalLink,
-  Lock,
   LogIn,
   LogOut,
+  Settings,
   Shield,
-  ShieldCheck,
-  Stethoscope,
 } from 'lucide-react';
 import {
   addStaffMember,
@@ -43,6 +41,7 @@ import {
   CalendarConfirmModal,
   type PendingCalendarAction,
 } from './components/CalendarConfirmModal';
+import { DragDropCalendar, type CalendarUserMode } from './components/DragDropCalendar';
 import { PatientAppointments } from './components/PatientAppointments';
 import { RescheduleModal } from './components/RescheduleModal';
 import {
@@ -59,6 +58,7 @@ import {
   getAccessToken,
   hasValidAccessToken,
   initGoogleAuth,
+  isGoogleClientIdConfigured,
   revokeAccessToken,
 } from './services/googleAuth';
 import {
@@ -76,16 +76,14 @@ import type {
 } from './types';
 import {
   addDaysIso,
-  buildSlotId,
   formatLongDate,
-  generateTimeSlots,
   getTodayIso,
-  getUpcomingDates,
   getWeekStartIso,
-  isPastDate,
 } from './utils/schedule';
 
 type ViewTab = 'agenda' | 'mis-citas' | 'admin';
+
+const GCP_PROJECT_ID = 'praxis-lane-ktpdm';
 
 function getStandaloneUrl(): string {
   const url = new URL(window.location.href);
@@ -93,6 +91,37 @@ function getStandaloneUrl(): string {
     url.hostname = 'localhost';
   }
   return url.toString();
+}
+
+function GoogleGIcon() {
+  return (
+    <svg
+      version="1.1"
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 48 48"
+      width="18"
+      height="18"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
 }
 
 export function App() {
@@ -104,7 +133,6 @@ export function App() {
 
   const [isStaffRole, setIsStaffRole] = useState(false);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
-  const [loadingSpecialties, setLoadingSpecialties] = useState(true);
   const [selectedSpecialtyId, setSelectedSpecialtyId] = useState<string>('medicina-general');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
 
@@ -140,11 +168,15 @@ export function App() {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const bootstrapCalledRef = useRef(false);
-  const autoOpenedAdminRef = useRef(false);
   const isAdmin = isAdminEmail(user?.email, user?.emailVerified);
   const canOperateReception = isAdmin || isStaffRole;
-  const upcomingDates = useMemo(() => getUpcomingDates(10), []);
+  const calendarUserMode: CalendarUserMode = canOperateReception
+    ? 'staff'
+    : user
+    ? 'patient'
+    : 'public';
   const standaloneUrl = useMemo(() => getStandaloneUrl(), []);
+  const clientIdReady = isGoogleClientIdConfigured();
 
   function showToast(type: 'success' | 'error', message: string) {
     setToast({ type, message });
@@ -176,7 +208,6 @@ export function App() {
       setAuthReady(true);
       setAuthError(null);
       if (!nextUser) {
-        autoOpenedAdminRef.current = false;
         clearAccessToken();
         setCalendarConnected(false);
         setIsStaffRole(false);
@@ -188,18 +219,9 @@ export function App() {
         return;
       }
 
-      if (isAdminEmail(nextUser.email, nextUser.emailVerified) && !autoOpenedAdminRef.current) {
-        autoOpenedAdminRef.current = true;
-        setActiveTab('admin');
-      }
-
       void fetchCurrentUserProfile()
         .then((profile) => {
           setIsStaffRole(profile.isStaff);
-          if ((profile.isAdmin || profile.isStaff) && !autoOpenedAdminRef.current) {
-            autoOpenedAdminRef.current = true;
-            setActiveTab('admin');
-          }
         })
         .catch(() => {
           setIsStaffRole(false);
@@ -210,7 +232,6 @@ export function App() {
 
   // Subscribe to public specialties catalog (bounded limit 20)
   useEffect(() => {
-    setLoadingSpecialties(true);
     const q = query(collection(db, 'specialties'), orderBy('displayOrder', 'asc'), limit(20));
     const unsub = onSnapshot(
       q,
@@ -230,20 +251,18 @@ export function App() {
         if (items.length > 0) {
           setSelectedSpecialtyId((prev) => (items.some((s) => s.id === prev) ? prev : items[0].id));
         }
-        setLoadingSpecialties(false);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'specialties');
-        setLoadingSpecialties(false);
       }
     );
     return () => unsub();
   }, []);
 
-  // Subscribe to public non-PII slot availability (single day on agenda/day view, or 6-day week range in week view)
+  // Subscribe to public non-PII slot availability (single day or 6-day week range for the main calendar)
   useEffect(() => {
     setLoadingSlots(true);
-    const inWeekView = activeTab === 'admin' && canOperateReception && calendarMode === 'week';
+    const inWeekView = activeTab === 'agenda' && calendarMode === 'week';
     const weekStart = getWeekStartIso(selectedDate);
     const weekEnd = addDaysIso(weekStart, 5);
 
@@ -272,7 +291,7 @@ export function App() {
       }
     );
     return () => unsub();
-  }, [selectedDate, activeTab, canOperateReception, calendarMode]);
+  }, [selectedDate, activeTab, calendarMode]);
 
   // Subscribe to patient's own appointments ONLY when authenticated
   useEffect(() => {
@@ -306,37 +325,9 @@ export function App() {
     return () => unsub();
   }, [user]);
 
-  // Subscribe to reception/admin list appointments ONLY when staff/admin is on admin tab
+  // Subscribe to full clinic calendar appointments right on the Home tab when Staff/Admin is logged in
   useEffect(() => {
-    if (!user || !canOperateReception || activeTab !== 'admin') {
-      return undefined;
-    }
-
-    setLoadingAdminAppts(true);
-    const q = adminDateFilter
-      ? query(collection(db, 'appointments'), where('date', '==', adminDateFilter), limit(100))
-      : query(collection(db, 'appointments'), orderBy('createdAt', 'desc'), limit(60));
-
-    const unsub: Unsubscribe = onSnapshot(
-      q,
-      (snap) => {
-        const items: Appointment[] = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<Appointment, 'id'>) }))
-          .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-        setAdminAppointments(items);
-        setLoadingAdminAppts(false);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'appointments');
-        setLoadingAdminAppts(false);
-      }
-    );
-    return () => unsub();
-  }, [user, canOperateReception, activeTab, adminDateFilter]);
-
-  // Subscribe to Drag & Drop Calendar appointments for active day or week range (bounded limit)
-  useEffect(() => {
-    if (!user || !canOperateReception || activeTab !== 'admin') {
+    if (!user || !canOperateReception || activeTab !== 'agenda') {
       return undefined;
     }
     const weekStart = getWeekStartIso(selectedDate);
@@ -368,10 +359,33 @@ export function App() {
     return () => unsub();
   }, [user, canOperateReception, activeTab, selectedDate, calendarMode]);
 
-  const selectedSpecialty = useMemo(
-    () => specialties.find((s) => s.id === selectedSpecialtyId) || specialties[0] || null,
-    [specialties, selectedSpecialtyId]
-  );
+  // Subscribe to admin list view ONLY when Staff/Admin opens the Administración tab
+  useEffect(() => {
+    if (!user || !canOperateReception || activeTab !== 'admin') {
+      return undefined;
+    }
+
+    setLoadingAdminAppts(true);
+    const q = adminDateFilter
+      ? query(collection(db, 'appointments'), where('date', '==', adminDateFilter), limit(100))
+      : query(collection(db, 'appointments'), orderBy('createdAt', 'desc'), limit(60));
+
+    const unsub: Unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const items: Appointment[] = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<Appointment, 'id'>) }))
+          .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+        setAdminAppointments(items);
+        setLoadingAdminAppts(false);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'appointments');
+        setLoadingAdminAppts(false);
+      }
+    );
+    return () => unsub();
+  }, [user, canOperateReception, activeTab, adminDateFilter]);
 
   const slotMap = useMemo(() => {
     const map = new Map<string, SlotAvailability>();
@@ -381,28 +395,15 @@ export function App() {
     return map;
   }, [dayAvailability]);
 
-  const timeSlots = useMemo(() => {
-    if (!selectedSpecialty) return [];
-    return generateTimeSlots(
-      selectedSpecialty.startHour,
-      selectedSpecialty.endHour,
-      selectedSpecialty.durationMinutes
-    );
-  }, [selectedSpecialty]);
-
-  const slotStats = useMemo(() => {
-    if (!selectedSpecialty) return { free: 0, booked: 0, blocked: 0 };
-    let free = 0;
-    let booked = 0;
-    let blocked = 0;
-    for (const time of timeSlots) {
-      const entry = slotMap.get(buildSlotId(selectedSpecialty.id, selectedDate, time));
-      if (!entry) free += 1;
-      else if (entry.status === 'booked') booked += 1;
-      else blocked += 1;
-    }
-    return { free, booked, blocked };
-  }, [selectedSpecialty, timeSlots, slotMap, selectedDate]);
+  // What appointments are rendered as interactive cards on the main Calendar:
+  // - Staff/Admin: all clinic appointments in the selected day/week
+  // - Patient: only their own appointments (other slots stay private as "Ocupado")
+  // - Public visitor: none (zero PII)
+  const visibleCalendarAppointments = useMemo(() => {
+    if (canOperateReception) return calendarAppointments;
+    if (user) return patientAppointments;
+    return [];
+  }, [canOperateReception, calendarAppointments, user, patientAppointments]);
 
   async function handleSignIn(): Promise<User | null> {
     setAuthError(null);
@@ -585,9 +586,7 @@ export function App() {
         : `Serie creada: ${count} citas agendadas (${result.appointment.specialtyName} a las ${result.appointment.time}).`
     );
 
-    if (mode === 'patient') {
-      setActiveTab('mis-citas');
-    } else if (calendarConnected && result.appointment) {
+    if (mode === 'reception' && calendarConnected && result.appointment) {
       queueCalendarSyncAction(result.appointment);
     }
   }
@@ -629,7 +628,7 @@ export function App() {
         'success',
         `Cita de ${updated.patientName} movida de ${appt.time} → ${updated.time} (${updated.date}).`
       );
-      if (updated.googleCalendarEventId) {
+      if (canOperateReception && updated.googleCalendarEventId) {
         queueCalendarSyncAction(updated);
       }
     } catch (err) {
@@ -644,7 +643,7 @@ export function App() {
         'success',
         res.cancelledCount > 1
           ? `Se cancelaron ${res.cancelledCount} citas de la serie y se liberaron los horarios.`
-          : 'Tu cita fue cancelada y el horario quedó libre nuevamente.'
+          : 'La cita fue cancelada y el horario quedó libre nuevamente.'
       );
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'No se pudo cancelar la cita.');
@@ -756,7 +755,7 @@ export function App() {
               onClick={() => setActiveTab('agenda')}
             >
               <Calendar size={16} />
-              Agenda pública
+              Agenda
             </button>
             <button
               id="nav-mis-citas"
@@ -786,8 +785,8 @@ export function App() {
                 className={`nav-tab ${activeTab === 'admin' ? 'active' : ''}`}
                 onClick={() => setActiveTab('admin')}
               >
-                <ShieldCheck size={16} />
-                {isAdmin ? 'Recepción y médico' : 'Panel recepción'}
+                <Settings size={16} />
+                Gestión
               </button>
             )}
           </nav>
@@ -866,187 +865,112 @@ export function App() {
 
         {activeTab === 'agenda' && (
           <>
-            {canOperateReception && (
-              <div className="alert alert-info" style={{ alignItems: 'center' }}>
-                <div>
-                  Estás conectado como <strong>{isAdmin ? 'Médico Administrador' : 'Recepción'}</strong>. Abre el tablero interactivo con <strong>Drag &amp; Drop</strong>, agenda por teléfono y sincronización con Google Calendar.
-                </div>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => setActiveTab('admin')}>
-                  Abrir Calendario Drag &amp; Drop
-                </button>
-              </div>
-            )}
-
             <div className="page-header">
               <div>
-                <h1 className="page-title">Disponibilidad de Citas Médicas</h1>
+                <h1 className="page-title">
+                  {canOperateReception ? 'Agenda del Consultorio' : 'Agenda de Citas Médicas'}
+                </h1>
                 <p className="page-subtitle">
-                  Selecciona una especialidad y elige un horario libre para agendar tu consulta única o recurrente.
+                  {canOperateReception
+                    ? 'Calendario en vivo por día o semana: agenda por teléfono, arrastra citas con Drag & Drop y sincroniza con Google Calendar.'
+                    : 'Consulta disponibilidad por especialidad y día, reserva citas únicas o recurrentes y arrastra tus citas para reagendar.'}
                 </p>
               </div>
-              <div className="privacy-note">
-                <Shield size={15} color="var(--brand)" />
-                <span>Agenda pública sin datos personales de pacientes</span>
-              </div>
+              {!canOperateReception && (
+                <div className="privacy-note">
+                  <Shield size={15} color="var(--brand)" />
+                  <span>Los datos de otros pacientes nunca son visibles</span>
+                </div>
+              )}
             </div>
 
-            <div className="section-label">
-              <Stethoscope size={15} />
-              1. Elige la especialidad
-            </div>
+            {canOperateReception && (
+              <>
+                <div className="gcal-bar">
+                  <div className="gcal-bar-info">
+                    <div className="gcal-bar-title">
+                      <CalendarCheck2 size={18} color="var(--brand)" />
+                      <strong>Google Calendar</strong>
+                      {calendarConnected && <span className="badge badge-confirmada">Conectado</span>}
+                    </div>
+                    <p className="gcal-bar-desc">
+                      {calendarConnected
+                        ? 'Al crear o mover una cita con Drag & Drop podrás actualizar el evento en Google Calendar y notificar al paciente.'
+                        : 'Conecta Google Calendar para enviar invitaciones automáticas a pacientes y sincronizar cambios de hora.'}
+                    </p>
+                  </div>
+                  <div className="gcal-bar-actions">
+                    {calendarConnected ? (
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleDisconnectGoogleCalendar}>
+                        Desconectar
+                      </button>
+                    ) : (
+                      <button
+                        id="connect-gcal-btn"
+                        type="button"
+                        className="gsi-material-button"
+                        onClick={() => void handleConnectGoogleCalendar()}
+                      >
+                        <GoogleGIcon />
+                        <span>Conectar Google Calendar</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-            {loadingSpecialties ? (
-              <div className="specialty-grid">
-                <div className="skeleton-box" style={{ height: 92 }} />
-                <div className="skeleton-box" style={{ height: 92 }} />
-                <div className="skeleton-box" style={{ height: 92 }} />
-              </div>
-            ) : (
-              <div className="specialty-grid">
-                {specialties.map((spec) => (
-                  <button
-                    key={spec.id}
-                    id={`specialty-${spec.id}`}
-                    type="button"
-                    className={`specialty-card ${selectedSpecialty?.id === spec.id ? 'selected' : ''}`}
-                    onClick={() => setSelectedSpecialtyId(spec.id)}
-                  >
-                    <span className="specialty-title">{spec.name}</span>
-                    <span className="specialty-doctor">{spec.doctorName}</span>
-                    <span className="specialty-hours tabular">
-                      {String(spec.startHour).padStart(2, '0')}:00 – {String(spec.endHour).padStart(2, '0')}:00 ·{' '}
-                      {spec.durationMinutes} min
-                    </span>
-                  </button>
-                ))}
-              </div>
+                {!clientIdReady && (
+                  <div className="alert alert-info" style={{ fontSize: '0.84rem' }}>
+                    <div>
+                      <strong>Configura Google Calendar OAuth:</strong> copia tu Web Client ID en{' '}
+                      <a
+                        href={`https://console.cloud.google.com/auth/clients?project=${GCP_PROJECT_ID}&utm_source=antigravity`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: 'var(--brand)', fontWeight: 700 }}
+                      >
+                        Clients <ExternalLink size={12} style={{ display: 'inline', verticalAlign: '-1px' }} />
+                      </a>
+                      .
+                    </div>
+                  </div>
+                )}
+
+                {calendarAuthError && (
+                  <div className="alert alert-error" role="alert">
+                    <div>{calendarAuthError}</div>
+                  </div>
+                )}
+              </>
             )}
 
-            <section className="card">
-              <div className="section-label">
-                <Calendar size={15} />
-                2. Selecciona fecha y bloque horario
-              </div>
-
-              <div className="date-controls">
-                <div className="date-strip" role="tablist" aria-label="Próximos días">
-                  {upcomingDates.map((d) => (
-                    <button
-                      key={d.iso}
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedDate === d.iso}
-                      className={`date-pill tabular ${selectedDate === d.iso ? 'active' : ''}`}
-                      onClick={() => setSelectedDate(d.iso)}
-                    >
-                      <span className="date-pill-day">{d.isToday ? 'Hoy' : d.dayName}</span>
-                      <span className="date-pill-num">{d.dayNum}</span>
-                      <span className="date-pill-month">{d.monthShort}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="date-input-wrap">
-                  <label htmlFor="schedule-date-picker" className="field-label" style={{ whiteSpace: 'nowrap' }}>
-                    Otra fecha:
-                  </label>
-                  <input
-                    id="schedule-date-picker"
-                    type="date"
-                    className="input"
-                    min={getTodayIso()}
-                    value={selectedDate}
-                    onChange={(e) => {
-                      if (e.target.value) setSelectedDate(e.target.value);
-                    }}
-                  />
-                </div>
-              </div>
-
-              {selectedSpecialty && (
-                <div className="schedule-meta-bar">
-                  <div className="schedule-selected-info">
-                    <h2>
-                      {selectedSpecialty.name} · {selectedSpecialty.doctorName}
-                    </h2>
-                    <p>{formatLongDate(selectedDate)}</p>
-                  </div>
-                  <div className="legend tabular">
-                    <span className="legend-item">
-                      <span className="legend-dot free" />
-                      Disponibles ({slotStats.free})
-                    </span>
-                    <span className="legend-item">
-                      <span className="legend-dot booked" />
-                      Ocupados ({slotStats.booked})
-                    </span>
-                    <span className="legend-item">
-                      <span className="legend-dot blocked" />
-                      Bloqueados ({slotStats.blocked})
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {loadingSlots || !selectedSpecialty ? (
-                <div className="skeleton-grid">
-                  {Array.from({ length: 8 }).map((_, i) => (
-                    <div key={i} className="skeleton-box" />
-                  ))}
-                </div>
-              ) : isPastDate(selectedDate) ? (
-                <div className="empty-state">
-                  <h3>Fecha pasada</h3>
-                  <p>Selecciona el día de hoy o una fecha futura para consultar horarios disponibles.</p>
-                </div>
-              ) : (
-                <div className="slots-grid tabular">
-                  {timeSlots.map((time) => {
-                    const slotId = buildSlotId(selectedSpecialty.id, selectedDate, time);
-                    const entry = slotMap.get(slotId);
-                    const status = entry?.status || 'free';
-                    return (
-                      <button
-                        key={slotId}
-                        type="button"
-                        disabled={status !== 'free'}
-                        className={`slot-btn ${status}`}
-                        onClick={() => {
-                          if (status === 'free') {
-                            setBookingSlot({
-                              mode: 'patient',
-                              specialty: selectedSpecialty,
-                              date: selectedDate,
-                              time,
-                            });
-                          }
-                        }}
-                      >
-                        <span className="slot-time">{time}</span>
-                        <span className="slot-status-text">
-                          {status === 'free' ? (
-                            <>
-                              <CheckCircle2 size={13} />
-                              Disponible
-                            </>
-                          ) : status === 'booked' ? (
-                            <>
-                              <Clock size={13} />
-                              Ocupado
-                            </>
-                          ) : (
-                            <>
-                              <Lock size={13} />
-                              {entry?.blockLabel || 'Bloqueado'}
-                            </>
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            <DragDropCalendar
+              userMode={calendarUserMode}
+              specialties={specialties}
+              selectedDate={selectedDate}
+              onSelectedDateChange={setSelectedDate}
+              calendarMode={calendarMode}
+              onCalendarModeChange={setCalendarMode}
+              selectedSpecialtyId={selectedSpecialtyId}
+              onSelectedSpecialtyIdChange={setSelectedSpecialtyId}
+              appointments={visibleCalendarAppointments}
+              slotMap={slotMap}
+              loadingSlots={loadingSlots}
+              calendarConnected={calendarConnected}
+              onDropReschedule={handleDropReschedule}
+              onQuickBookSlot={(target) =>
+                setBookingSlot({
+                  mode: canOperateReception ? 'reception' : 'patient',
+                  specialty: target.specialty,
+                  date: target.date,
+                  time: target.time,
+                })
+              }
+              onOpenRescheduleModal={(appt) => setRescheduleTarget(appt)}
+              onCancelAppointment={handleCancelAppointment}
+              onUpdateAppointment={canOperateReception ? handleAdminUpdateAppointment : undefined}
+              onRequestCalendarSync={canOperateReception ? queueCalendarSyncAction : undefined}
+              onRequestCalendarDelete={canOperateReception ? queueCalendarDeleteAction : undefined}
+            />
           </>
         )}
 
@@ -1061,7 +985,7 @@ export function App() {
               </div>
               <button type="button" className="btn btn-primary" onClick={() => setActiveTab('agenda')}>
                 <Calendar size={16} />
-                Nueva cita
+                Ir al calendario
               </button>
             </div>
 
@@ -1084,49 +1008,32 @@ export function App() {
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">
-                  {isAdmin ? 'Panel Médico y Recepción' : 'Panel de Recepción y Agenda'}
-                </h1>
+                <h1 className="page-title">Gestión del Consultorio</h1>
                 <p className="page-subtitle">
-                  Arrastra y suelta citas para reagendar al instante, registra citas telefónicas únicas o recurrentes y sincroniza con Google Calendar.
+                  Filtra el listado histórico de citas, bloquea horarios de atención y administra los correos autorizados de recepción.
                 </p>
               </div>
+              <button type="button" className="btn btn-primary" onClick={() => setActiveTab('agenda')}>
+                <Calendar size={16} />
+                Volver al calendario
+              </button>
             </div>
 
             <AdminPanel
               isAdmin={isAdmin}
               specialties={specialties}
               appointments={adminAppointments}
-              calendarAppointments={calendarAppointments}
               loadingAppointments={loadingAdminAppts}
               adminDateFilter={adminDateFilter}
               onAdminDateFilterChange={setAdminDateFilter}
               selectedDate={selectedDate}
               onSelectedDateChange={setSelectedDate}
-              calendarMode={calendarMode}
-              onCalendarModeChange={setCalendarMode}
-              calendarSpecialtyId={selectedSpecialtyId}
-              onCalendarSpecialtyIdChange={setSelectedSpecialtyId}
               slotMap={slotMap}
-              calendarConnected={calendarConnected}
-              calendarAuthError={calendarAuthError}
-              onConnectGoogleCalendar={handleConnectGoogleCalendar}
-              onDisconnectGoogleCalendar={handleDisconnectGoogleCalendar}
-              onDropReschedule={handleDropReschedule}
-              onQuickBookSlot={(target) =>
-                setBookingSlot({
-                  mode: 'reception',
-                  specialty: target.specialty,
-                  date: target.date,
-                  time: target.time,
-                })
-              }
               onOpenRescheduleModal={(appt) => setRescheduleTarget(appt)}
               onUpdateAppointment={handleAdminUpdateAppointment}
               onBlockSlots={handleAdminBlockSlots}
               onUnblockSlot={handleAdminUnblockSlot}
               onRequestCalendarSync={queueCalendarSyncAction}
-              onRequestCalendarDelete={queueCalendarDeleteAction}
               staffMembers={staffMembers}
               loadingStaff={loadingStaff}
               onLoadStaff={handleLoadStaff}

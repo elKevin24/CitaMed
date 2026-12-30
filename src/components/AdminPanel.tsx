@@ -5,8 +5,6 @@ import {
   CalendarCheck2,
   CheckCircle2,
   Clock,
-  ExternalLink,
-  LayoutGrid,
   List,
   Lock,
   Mail,
@@ -20,7 +18,6 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { isGoogleClientIdConfigured } from '../services/googleAuth';
 import type {
   Appointment,
   AppointmentStatus,
@@ -36,34 +33,17 @@ import {
   getStatusLabel,
   getTodayIso,
 } from '../utils/schedule';
-import { DragDropCalendar } from './DragDropCalendar';
-
-const GCP_PROJECT_ID = 'praxis-lane-ktpdm';
 
 interface AdminPanelProps {
   isAdmin: boolean;
   specialties: Specialty[];
   appointments: Appointment[];
-  calendarAppointments: Appointment[];
   loadingAppointments: boolean;
   adminDateFilter: string;
   onAdminDateFilterChange: (nextDate: string) => void;
   selectedDate: string;
   onSelectedDateChange: (nextDate: string) => void;
-  calendarMode: 'day' | 'week';
-  onCalendarModeChange: (mode: 'day' | 'week') => void;
-  calendarSpecialtyId: string;
-  onCalendarSpecialtyIdChange: (id: string) => void;
   slotMap: Map<string, SlotAvailability>;
-  calendarConnected: boolean;
-  calendarAuthError: string | null;
-  onConnectGoogleCalendar: () => Promise<void>;
-  onDisconnectGoogleCalendar: () => void;
-  onDropReschedule: (
-    appointment: Appointment,
-    target: { date: string; time: string; specialtyId: string }
-  ) => Promise<void>;
-  onQuickBookSlot: (target: { specialty: Specialty; date: string; time: string }) => void;
   onOpenRescheduleModal: (appointment: Appointment) => void;
   onUpdateAppointment: (
     appointmentId: string,
@@ -77,7 +57,6 @@ interface AdminPanelProps {
   }) => Promise<void>;
   onUnblockSlot: (slotId: string) => Promise<void>;
   onRequestCalendarSync: (appointment: Appointment) => void;
-  onRequestCalendarDelete: (appointment: Appointment) => void;
   staffMembers: StaffMember[];
   loadingStaff: boolean;
   onLoadStaff: () => Promise<void>;
@@ -94,71 +73,28 @@ const STATUS_OPTIONS: { value: 'todas' | AppointmentStatus; label: string }[] = 
   { value: 'cancelada', label: 'Canceladas' },
 ];
 
-function GoogleGIcon() {
-  return (
-    <svg
-      version="1.1"
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 48 48"
-      width="18"
-      height="18"
-      aria-hidden="true"
-      style={{ flexShrink: 0 }}
-    >
-      <path
-        fill="#EA4335"
-        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-      />
-      <path
-        fill="#4285F4"
-        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-      />
-      <path
-        fill="#34A853"
-        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l7.98 6.19C6.51 42.62 14.62 48 24 48z"
-      />
-    </svg>
-  );
-}
-
 export function AdminPanel({
   isAdmin,
   specialties,
   appointments,
-  calendarAppointments,
   loadingAppointments,
   adminDateFilter,
   onAdminDateFilterChange,
   selectedDate,
   onSelectedDateChange,
-  calendarMode,
-  onCalendarModeChange,
-  calendarSpecialtyId,
-  onCalendarSpecialtyIdChange,
   slotMap,
-  calendarConnected,
-  calendarAuthError,
-  onConnectGoogleCalendar,
-  onDisconnectGoogleCalendar,
-  onDropReschedule,
-  onQuickBookSlot,
   onOpenRescheduleModal,
   onUpdateAppointment,
   onBlockSlots,
   onUnblockSlot,
   onRequestCalendarSync,
-  onRequestCalendarDelete,
   staffMembers,
   loadingStaff,
   onLoadStaff,
   onAddStaff,
   onRemoveStaff,
 }: AdminPanelProps) {
-  const [subTab, setSubTab] = useState<'calendario' | 'lista' | 'disponibilidad' | 'equipo'>('calendario');
+  const [subTab, setSubTab] = useState<'lista' | 'disponibilidad' | 'equipo'>('lista');
   const [statusFilter, setStatusFilter] = useState<'todas' | AppointmentStatus>('todas');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [busyApptId, setBusyApptId] = useState<string | null>(null);
@@ -171,8 +107,6 @@ export function AdminPanel({
   const [staffName, setStaffName] = useState('');
   const [staffEmail, setStaffEmail] = useState('');
   const [staffBusy, setStaffBusy] = useState(false);
-
-  const clientIdReady = isGoogleClientIdConfigured();
 
   useEffect(() => {
     if (subTab === 'equipo' && isAdmin) {
@@ -290,71 +224,6 @@ export function AdminPanel({
 
   return (
     <div>
-      {/* Google Calendar Integration Bar */}
-      <div className="gcal-bar">
-        <div className="gcal-bar-info">
-          <div className="gcal-bar-title">
-            <CalendarCheck2 size={18} color="var(--brand)" />
-            <strong>Sincronización con Google Calendar</strong>
-            {calendarConnected && <span className="badge badge-confirmada">Conectado</span>}
-          </div>
-          <p className="gcal-bar-desc">
-            {calendarConnected
-              ? 'Al confirmar eventos o reagendar con Drag & Drop puedes actualizar automáticamente el calendario del consultorio y notificar al paciente.'
-              : 'Conecta tu cuenta de Google Calendar para enviar invitaciones a pacientes y actualizar horarios automáticamente al reagendar.'}
-          </p>
-        </div>
-        <div className="gcal-bar-actions">
-          {calendarConnected ? (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onDisconnectGoogleCalendar}>
-              Desconectar Calendar
-            </button>
-          ) : (
-            <button
-              id="connect-gcal-btn"
-              type="button"
-              className="gsi-material-button"
-              onClick={() => void onConnectGoogleCalendar()}
-            >
-              <GoogleGIcon />
-              <span>Conectar Google Calendar</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {!clientIdReady && (
-        <div className="alert alert-info" style={{ fontSize: '0.84rem' }}>
-          <div>
-            <strong>Configuración única para Google Calendar OAuth:</strong> agrega tu <code>VITE_GOOGLE_CLIENT_ID</code> público en <code>.env</code> y recompila. Puedes copiar tu Web Client ID en{' '}
-            <a
-              href={`https://console.cloud.google.com/auth/clients?project=${GCP_PROJECT_ID}&utm_source=antigravity`}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: 'var(--brand)', fontWeight: 700 }}
-            >
-              Google Auth Clients <ExternalLink size={12} style={{ display: 'inline', verticalAlign: '-1px' }} />
-            </a>{' '}
-            y agregar usuarios de prueba en{' '}
-            <a
-              href={`https://console.cloud.google.com/auth/audience?project=${GCP_PROJECT_ID}&utm_source=antigravity`}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: 'var(--brand)', fontWeight: 700 }}
-            >
-              Audience <ExternalLink size={12} style={{ display: 'inline', verticalAlign: '-1px' }} />
-            </a>
-            .
-          </div>
-        </div>
-      )}
-
-      {calendarAuthError && (
-        <div className="alert alert-error" role="alert">
-          <div>{calendarAuthError}</div>
-        </div>
-      )}
-
       <div className="kpi-row tabular">
         <div className="kpi-card">
           <div className="kpi-label">Citas visibles</div>
@@ -388,15 +257,6 @@ export function AdminPanel({
 
       <div className="admin-subtabs">
         <button
-          id="admin-tab-calendar"
-          type="button"
-          className={`btn ${subTab === 'calendario' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setSubTab('calendario')}
-        >
-          <LayoutGrid size={16} />
-          Calendario Drag &amp; Drop
-        </button>
-        <button
           id="admin-tab-agenda"
           type="button"
           className={`btn ${subTab === 'lista' ? 'btn-primary' : 'btn-secondary'}`}
@@ -426,27 +286,6 @@ export function AdminPanel({
           </button>
         )}
       </div>
-
-      {subTab === 'calendario' && (
-        <DragDropCalendar
-          specialties={specialties}
-          selectedDate={selectedDate}
-          onSelectedDateChange={onSelectedDateChange}
-          calendarMode={calendarMode}
-          onCalendarModeChange={onCalendarModeChange}
-          selectedSpecialtyId={calendarSpecialtyId}
-          onSelectedSpecialtyIdChange={onCalendarSpecialtyIdChange}
-          appointments={calendarAppointments}
-          slotMap={slotMap}
-          calendarConnected={calendarConnected}
-          onDropReschedule={onDropReschedule}
-          onQuickBookSlot={onQuickBookSlot}
-          onOpenRescheduleModal={onOpenRescheduleModal}
-          onUpdateAppointment={onUpdateAppointment}
-          onRequestCalendarSync={onRequestCalendarSync}
-          onRequestCalendarDelete={onRequestCalendarDelete}
-        />
-      )}
 
       {subTab === 'lista' && (
         <div className="card">
@@ -799,7 +638,7 @@ export function AdminPanel({
             Autorizar secretaria / recepcionista
           </div>
           <p style={{ margin: '0 0 1rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            Los correos registrados aquí podrán ingresar con su cuenta de Google al <strong>Panel de Recepción</strong> para agendar citas por teléfono, mover citas con Drag &amp; Drop, gestionar estados y bloquear horarios. Solo tú puedes agregar o quitar integrantes del equipo.
+            Los correos registrados aquí podrán ingresar con su cuenta de Google y operar la <strong>Agenda</strong> completa para agendar citas por teléfono, mover citas con Drag &amp; Drop, gestionar estados y bloquear horarios. Solo tú puedes agregar o quitar integrantes del equipo.
           </p>
 
           <form onSubmit={handleAddStaffSubmit} className="batch-bar" style={{ marginBottom: '1.25rem' }}>
