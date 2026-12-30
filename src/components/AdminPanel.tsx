@@ -449,6 +449,11 @@ export function AdminPanel({
                           {appt.specialtyName} · {appt.date} {appt.time}
                         </span>
                         <span className={`badge badge-${appt.status}`}>{getStatusLabel(appt.status)}</span>
+                        {appt.status === 'confirmada' && appt.patientEmail && !appt.googleCalendarEventId && (
+                          <span className="badge badge-pendiente" title="Aún no se ha enviado la invitación por Google Calendar">
+                            Sin GCal
+                          </span>
+                        )}
                         {appt.needsReschedule && <span className="badge badge-reschedule">Por reprogramar</span>}
                         <span className="badge badge-channel">{getChannelLabel(appt.bookingChannel)}</span>
                         {isRecurring && (

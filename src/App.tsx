@@ -71,6 +71,7 @@ import {
   revokeAccessToken,
 } from './services/googleAuth';
 import {
+  buildCalendarEventTitle,
   createGoogleCalendarEvent,
   deleteGoogleCalendarEvent,
   updateGoogleCalendarEvent,
@@ -471,7 +472,7 @@ export function App() {
     setCalendarAuthError(null);
     try {
       initGoogleAuth();
-      await getAccessToken({ interactive: true, prompt: 'consent' });
+      await getAccessToken({ interactive: true, prompt: '' });
       setCalendarConnected(hasValidAccessToken());
       showToast('success', 'Google Calendar conectado.');
     } catch (err) {
@@ -485,7 +486,6 @@ export function App() {
     const spec = specialties.find((s) => s.id === appt.specialtyId);
     if (spec?.doctorEmail) set.add(spec.doctorEmail.toLowerCase());
     if (appt.patientEmail) set.add(appt.patientEmail.toLowerCase());
-    if (user?.email) set.add(user.email.toLowerCase());
     return [...set];
   }
 
@@ -496,7 +496,7 @@ export function App() {
     setCalendarModalError(null);
     setPendingCalendarAction({
       kind: isUpdate ? 'update' : 'create',
-      title: `CitaMed · ${appt.specialtyName} — ${appt.patientName}`,
+      title: buildCalendarEventTitle(appt),
       actionLabel: isUpdate
         ? 'Actualizar horario en Google Calendar y notificar al médico y paciente'
         : appt.patientEmail
@@ -528,7 +528,7 @@ export function App() {
     setCalendarModalError(null);
     setPendingCalendarAction({
       kind: 'delete',
-      title: `CitaMed · ${appt.specialtyName} — ${appt.patientName}`,
+      title: buildCalendarEventTitle(appt),
       actionLabel: 'Eliminar evento de Google Calendar y notificar cancelación',
       dateTimeSummary: `${formatLongDate(appt.date)} · ${appt.time}`,
       attendees,

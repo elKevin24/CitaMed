@@ -41,6 +41,15 @@ function buildRRule(appointment: Appointment): string[] | undefined {
   return undefined;
 }
 
+export function buildCalendarEventTitle(appointment: Appointment): string {
+  const cleanReason = (appointment.reason || '').replace(/\s+/g, ' ').trim();
+  const shortReason =
+    cleanReason.length > 42 ? `${cleanReason.slice(0, 39).trimEnd()}…` : cleanReason;
+  return shortReason
+    ? `Consulta: ${appointment.patientName} — ${shortReason}`
+    : `Consulta: ${appointment.patientName} · ${appointment.specialtyName}`;
+}
+
 function buildEventBody(
   appointment: Appointment,
   durationMinutes: number,
@@ -62,12 +71,12 @@ function buildEventBody(
   const recurrence = buildRRule(appointment);
 
   return {
-    summary: `CitaMed · ${appointment.specialtyName} — ${appointment.patientName}`,
+    summary: buildCalendarEventTitle(appointment),
     description: `Especialidad: ${appointment.specialtyName}\nMédico: ${appointment.doctorName}\nPaciente: ${appointment.patientName}${
       appointment.patientPhone ? `\nTeléfono: ${appointment.patientPhone}` : ''
     }${appointment.patientEmail ? `\nCorreo: ${appointment.patientEmail}` : ''}\nMotivo: ${appointment.reason}${seriesText}${
       appointment.adminNotes ? `\nNotas: ${appointment.adminNotes}` : ''
-    }`,
+    }\n\nAgendado con CitaMed`,
     start: {
       dateTime: `${appointment.date}T${appointment.time}:00`,
       timeZone,
@@ -132,7 +141,7 @@ export function buildAddToCalendarTemplateUrl(
   ).replace(':', '')}00`;
   const params = new URLSearchParams({
     action: 'TEMPLATE',
-    text: `Cita médica: ${appointment.specialtyName} (${appointment.doctorName})`,
+    text: `Cita con ${appointment.doctorName} (${appointment.specialtyName})`,
     dates: `${startCompact}/${endCompact}`,
     details: `Paciente: ${appointment.patientName}\nMotivo: ${appointment.reason}\nConsultorio CitaMed`,
     ctz: getLocalTimeZone(),
