@@ -150,6 +150,16 @@ export function isPastDate(iso: string): boolean {
   return iso < getTodayIso();
 }
 
+export function isPastSlot(iso: string, time: string): boolean {
+  const today = getTodayIso();
+  if (iso < today) return true;
+  if (iso > today) return false;
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const [hh, mm] = time.split(':').map(Number);
+  return hh * 60 + mm <= nowMin;
+}
+
 export function getStatusLabel(status: AppointmentStatus): string {
   switch (status) {
     case 'pendiente':

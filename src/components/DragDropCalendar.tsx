@@ -32,7 +32,7 @@ import {
   getStatusLabel,
   getTodayIso,
   getWeekDays,
-  isPastDate,
+  isPastSlot,
 } from '../utils/schedule';
 import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
 
@@ -40,6 +40,8 @@ interface DragDropCalendarProps {
   isStaff: boolean;
   clinicSettings: ClinicSettings;
   specialties: Specialty[];
+  loadingSpecialties?: boolean;
+  specialtiesError?: string | null;
   selectedDate: string;
   onSelectedDateChange: (nextDate: string) => void;
   calendarMode: 'day' | 'week';
@@ -69,6 +71,8 @@ export function DragDropCalendar({
   isStaff,
   clinicSettings,
   specialties,
+  loadingSpecialties = false,
+  specialtiesError = null,
   selectedDate,
   onSelectedDateChange,
   calendarMode,
@@ -151,9 +155,9 @@ export function DragDropCalendar({
     return appt.status !== 'completada' && appt.status !== 'cancelada';
   }
 
-  function canDropOnTarget(appt: Appointment | null, dateIso: string, slotId: string, isOccupied: boolean): boolean {
+  function canDropOnTarget(appt: Appointment | null, dateIso: string, time: string, slotId: string, isOccupied: boolean): boolean {
     if (!appt || !isStaff || isOccupied || appt.slotId === slotId) return false;
-    if (isPastDate(dateIso)) return false;
+    if (isPastSlot(dateIso, time)) return false;
     return true;
   }
 
@@ -162,7 +166,7 @@ export function DragDropCalendar({
     target: { specialtyId: string; date: string; time: string }
   ) {
     const targetSlotId = buildSlotId(target.specialtyId, target.date, target.time);
-    if (targetSlotId === appt.slotId || isPastDate(target.date)) return;
+    if (targetSlotId === appt.slotId || isPastSlot(target.date, target.time)) return;
     if (slotMap.has(targetSlotId) || activeAppointmentsBySlot.has(targetSlotId)) return;
 
     setMovingApptId(appt.id);
@@ -176,6 +180,9 @@ export function DragDropCalendar({
       setMovingApptId(null);
     }
   }
+
+  const executeMoveRef = useRef(executeMove);
+  executeMoveRef.current = executeMove;
 
   async function handleCellDrop(
     target: { specialty: Specialty; date: string; time: string },
@@ -193,8 +200,9 @@ export function DragDropCalendar({
     await executeMove(appt, { specialtyId: target.specialty.id, date: target.date, time: target.time });
   }
 
+  const isTouchDragging = Boolean(touchGhost);
   useEffect(() => {
-    if (!touchGhost) return undefined;
+    if (!isTouchDragging) return undefined;
     function handlePointerMove(e: PointerEvent) {
       setTouchGhost((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null));
       const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
@@ -213,7 +221,7 @@ export function DragDropCalendar({
       if (appt && cellKey) {
         const [specialtyId, date, time] = cellKey.split('|');
         if (specialtyId && date && time) {
-          void executeMove(appt, { specialtyId, date, time });
+          void executeMoveRef.current(appt, { specialtyId, date, time });
         }
       }
     }
@@ -225,7 +233,7 @@ export function DragDropCalendar({
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
     };
-  });
+  }, [isTouchDragging]);
 
   function renderCell(spec: Specialty, dateIso: string, time: string) {
     const cellKey = `${spec.id}|${dateIso}|${time}`;
@@ -242,9 +250,9 @@ export function DragDropCalendar({
     const slotEntry = slotMap.get(slotId);
     const isBlocked = slotEntry?.status === 'blocked' && !appt;
     const isOccupied = Boolean(appt || slotEntry);
-    const isPast = isPastDate(dateIso);
+    const isPast = isPastSlot(dateIso, time);
     const isDragTarget = hoverCellKey === cellKey;
-    const canDropHere = canDropOnTarget(activeMoveAppt, dateIso, slotId, isOccupied);
+    const canDropHere = canDropOnTarget(activeMoveAppt, dateIso, time, slotId, isOccupied);
 
     return (
       <div
@@ -435,6 +443,7 @@ export function DragDropCalendar({
             <input
               id="calendar-date-picker"
               type="date"
+              aria-label="Seleccionar fecha"
               className="input"
               style={{ width: 'auto', padding: '0.38rem 0.65rem', fontSize: '0.84rem' }}
               value={selectedDate}
@@ -506,18 +515,29 @@ export function DragDropCalendar({
         </div>
       )}
 
-      {loadingSlots && specialties.length === 0 ? (
+      {loadingSpecialties || (loadingSlots && specialties.length === 0) ? (
         <div className="skeleton-grid">
           {Array.from({ length: 8 }).map((_, i) => (
             <div key={i} className="skeleton-box" />
           ))}
+        </div>
+      ) : specialtiesError ? (
+        <div className="empty-state" style={{ borderStyle: 'solid' }}>
+          <AlertTriangle size={24} color="#b45309" style={{ marginBottom: '0.4rem' }} />
+          <h3>No se pudo cargar la disponibilidad</h3>
+          <p>{specialtiesError}</p>
+        </div>
+      ) : specialties.length === 0 ? (
+        <div className="empty-state" style={{ borderStyle: 'solid' }}>
+          <h3>Sin doctores configurados para mostrar</h3>
+          <p>Aún no hay médicos o especialidades disponibles en esta vista. Verifica tu conexión o recarga la página.</p>
         </div>
       ) : (
         <div className="cal-scroll-wrap">
           {calendarMode === 'day' ? (
             <div
               className={`cal-grid ${draggingAppt ? 'cal-grid-dragging' : ''}`}
-              style={{ gridTemplateColumns: `72px repeat(${Math.max(1, specialties.length)}, minmax(175px, 1fr))` }}
+              style={{ gridTemplateColumns: `72px repeat(${specialties.length}, minmax(175px, 1fr))` }}
             >
               <div className="cal-corner tabular">Hora</div>
               {specialties.map((spec) => (

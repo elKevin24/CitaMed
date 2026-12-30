@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import {
   Activity,
+  AlertTriangle,
   Calendar,
   CalendarCheck2,
   CheckCircle2,
@@ -115,6 +116,8 @@ export function App() {
 
   const [clinicSettings, setClinicSettings] = useState<ClinicSettings>(DEFAULT_CLINIC_SETTINGS);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
+  const [loadingSpecialties, setLoadingSpecialties] = useState(true);
+  const [specialtiesError, setSpecialtiesError] = useState<string | null>(null);
   const [selectedSpecialtyId, setSelectedSpecialtyId] = useState<string>('medicina-general');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
   const [calendarMode, setCalendarMode] = useState<'day' | 'week'>('day');
@@ -237,13 +240,18 @@ export function App() {
             );
           }
         })
-        .catch(() => setProfile(null));
+        .catch(() => {
+          setProfile(null);
+          showToast('error', 'No se pudo verificar tu perfil de acceso. Intenta recargar la página.');
+        });
     });
     return () => unsub();
   }, []);
 
   // Public doctor/specialty directory
   useEffect(() => {
+    setLoadingSpecialties(true);
+    setSpecialtiesError(null);
     const q = query(collection(db, 'specialties'), orderBy('displayOrder', 'asc'), limit(30));
     const unsub = onSnapshot(
       q,
@@ -257,11 +265,17 @@ export function App() {
           void bootstrapSpecialties().catch(() => {});
         }
         setSpecialties(items);
+        setLoadingSpecialties(false);
+        setSpecialtiesError(null);
         if (items.length > 0) {
           setSelectedSpecialtyId((prev) => (items.some((s) => s.id === prev) ? prev : items[0].id));
         }
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'specialties')
+      (err) => {
+        setLoadingSpecialties(false);
+        setSpecialtiesError('No fue posible conectar con el servidor de agenda. Verifica tu conexión e intenta nuevamente.');
+        handleFirestoreError(err, OperationType.LIST, 'specialties');
+      }
     );
     return () => unsub();
   }, []);
@@ -570,7 +584,17 @@ export function App() {
       const duration = specialties.find((s) => s.id === res.appointment.specialtyId)?.durationMinutes || 30;
       const waUrl = buildPatientWhatsAppConfirmationUrl(res.appointment, clinicSettings, duration);
       showToast('success', `Cita movida de ${appt.time} → ${res.appointment.time}.`, waUrl);
-      if (res.appointment.googleCalendarEventId) queueCalendarSyncAction(res.appointment);
+      if (res.appointment.googleCalendarEventId) {
+        if ((res.appointment.occurrenceTotal || 1) > 1) {
+          showToast(
+            'success',
+            `Cita movida de ${appt.time} → ${res.appointment.time}. Como es parte de una serie en Google Calendar, actualiza solo esa fecha manualmente en Calendar para no mover toda la serie.`,
+            waUrl
+          );
+          return;
+        }
+        queueCalendarSyncAction(res.appointment);
+      }
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'No se pudo mover la cita.');
     }
@@ -594,7 +618,12 @@ export function App() {
         : `Cita reagendada a ${res.appointment.date} · ${res.appointment.time}.`,
       waUrl
     );
-    if (res.appointment.googleCalendarEventId) queueCalendarSyncAction(res.appointment);
+    if (res.appointment.googleCalendarEventId) {
+      if (payload.scope === 'single' && (res.appointment.occurrenceTotal || 1) > 1) {
+        return;
+      }
+      queueCalendarSyncAction(res.appointment);
+    }
   }
 
   const pendingReqCount = accessRequests.filter((r) => r.status === 'pendiente').length;
@@ -678,7 +707,7 @@ export function App() {
         {toast && (
           <div className={`alert ${toast.type === 'success' ? 'alert-success' : 'alert-error'}`} role="alert">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <CheckCircle2 size={17} />
+              {toast.type === 'error' ? <AlertTriangle size={17} /> : <CheckCircle2 size={17} />}
               <span>{toast.message}</span>
               {toast.whatsappUrl && (
                 <a href={toast.whatsappUrl} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp btn-sm">
@@ -790,6 +819,8 @@ export function App() {
               isStaff={isStaff}
               clinicSettings={clinicSettings}
               specialties={visibleSpecialties}
+              loadingSpecialties={loadingSpecialties}
+              specialtiesError={specialtiesError}
               selectedDate={selectedDate}
               onSelectedDateChange={setSelectedDate}
               calendarMode={calendarMode}
