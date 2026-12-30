@@ -1,0 +1,197 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Firestore collections
+// in database `citamed-db` (see firebase-blueprint.json):
+//
+// 1. Collection: /specialties/{specialtyId}
+//    Document ID: specialty slug matching `^[a-z0-9-]+$` (1..50 chars)
+//    Public clinical catalog with ZERO patient PII.
+//    Fields (all required; no extraneous fields permitted):
+//      - id: string (required, immutable, 1..50 chars, matches ^[a-z0-9-]+$, equals specialtyId)
+//      - name: string (required, 1..80 chars)
+//      - doctorName: string (required, 1..80 chars)
+//      - description: string (required, 1..240 chars)
+//      - durationMinutes: int (required, 10..120)
+//      - startHour: int (required, 0..23)
+//      - endHour: int (required, > startHour and <= 24)
+//      - active: bool (required)
+//      - displayOrder: int (required, 0..1000)
+//
+// 2. Collection: /slotAvailability/{slotId}
+//    Document ID: deterministic `{specialtyId}_{YYYY-MM-DD}_{HHMM}`
+//    Public non-PII schedule occupancy view (booked or blocked slots only).
+//    Written exclusively by server.js via firebase-admin/firestore transactions.
+//    Fields:
+//      - specialtyId: string (required, 1..50 chars, ^[a-z0-9-]+$)
+//      - date: string (required, YYYY-MM-DD)
+//      - time: string (required, HH:MM)
+//      - status: string (required, 'booked' | 'blocked')
+//      - blockLabel: string (optional, 0..80 chars, non-PII public label)
+//      - updatedAt: string (required, ISO-8601 timestamp)
+//
+// 3. Collection: /appointments/{appointmentId}
+//    Document ID: auto-generated Firestore ID
+//    Private patient appointment records containing PII.
+//    Written exclusively by server.js via firebase-admin/firestore transactions
+//    after verifying Firebase Auth ID tokens with adminAuth.verifyIdToken().
+//    Fields:
+//      - ownerId: string (required, Firebase Auth UID of the patient)
+//      - patientName: string (required, 1..100 chars)
+//      - patientEmail: string (required, 1..160 chars)
+//      - patientPhone: string (optional, 0..30 chars)
+//      - specialtyId: string (required, 1..50 chars)
+//      - specialtyName: string (required, 1..80 chars)
+//      - doctorName: string (required, 1..80 chars)
+//      - date: string (required, YYYY-MM-DD)
+//      - time: string (required, HH:MM)
+//      - slotId: string (required, deterministic slotAvailability ID)
+//      - reason: string (required, 1..300 chars)
+//      - status: string (required, 'pendiente' | 'confirmada' | 'completada' | 'cancelada')
+//      - adminNotes: string (optional, 0..300 chars)
+//      - createdAt: string (required, ISO-8601 timestamp)
+//      - updatedAt: string (required, ISO-8601 timestamp)
+//
+// ===============================================================
+// Access Matrix
+// ===============================================================
+//
+// | Collection          | Unauthenticated | Authenticated Patient           | Verified Admin (kevcordon5@gmail.com) |
+// |---------------------|-----------------|---------------------------------|---------------------------------------|
+// | /specialties        | get, list       | get, list                       | get, list, create, update, delete     |
+// | /slotAvailability   | get, list       | get, list                       | get, list (writes via Admin SDK only) |
+// | /appointments       | DENY            | get, list (own ownerId only)    | get, list (writes via Admin SDK only) |
+// | /{document=**}      | DENY            | DENY                            | DENY                                  |
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated via Firebase Auth.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Single bootstrapped clinic administrator check (verified email only).
+    function isAdmin() {
+      return isAuthenticated() &&
+             request.auth.token.email == 'kevcordon5@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Validate that the target map contains all required keys.
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate that the target map contains no unexpected keys.
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Ensure specified immutable fields were not changed during an update.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a non-empty bounded string.
+    function isValidBoundedString(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    // Validate a specialty slug matching firebase-blueprint.json (^[a-z0-9-]+$, 1..50 chars).
+    function isValidSpecialtySlug(value) {
+      return isValidBoundedString(value, 1, 50) &&
+             value.matches('^[a-z0-9-]+$');
+    }
+
+    // ===============================================================
+    // Domain Validators (invoked on both create and update)
+    // ===============================================================
+
+    function isValidSpecialty(data) {
+      let requiredFields = [
+        'id',
+        'name',
+        'doctorName',
+        'description',
+        'durationMinutes',
+        'startHour',
+        'endHour',
+        'active',
+        'displayOrder'
+      ];
+
+      return hasRequiredFields(data, requiredFields) &&
+             hasOnlyAllowedFields(data, requiredFields) &&
+             isValidSpecialtySlug(data.id) &&
+             isValidBoundedString(data.name, 1, 80) &&
+             isValidBoundedString(data.doctorName, 1, 80) &&
+             isValidBoundedString(data.description, 1, 240) &&
+             data.durationMinutes is int &&
+             data.durationMinutes >= 10 &&
+             data.durationMinutes <= 120 &&
+             data.startHour is int &&
+             data.startHour >= 0 &&
+             data.startHour <= 23 &&
+             data.endHour is int &&
+             data.endHour > data.startHour &&
+             data.endHour <= 24 &&
+             data.active is bool &&
+             data.displayOrder is int &&
+             data.displayOrder >= 0 &&
+             data.displayOrder <= 1000;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Public clinical catalog (zero PII).
+    // Supports unauthenticated query: orderBy('displayOrder', 'asc'), limit(20).
+    match /specialties/{specialtyId} {
+      allow get, list: if true;
+      allow create: if isAdmin() &&
+                       isValidSpecialty(request.resource.data) &&
+                       request.resource.data.id == specialtyId;
+      allow update: if isAdmin() &&
+                       isValidSpecialty(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       request.resource.data.id == specialtyId;
+      allow delete: if isAdmin();
+    }
+
+    // Public non-PII schedule occupancy view (booked / blocked slots only).
+    // Supports unauthenticated query: where('date', '==', selectedDate), limit(100).
+    // Client writes are completely disabled; managed via server.js Admin SDK transactions.
+    match /slotAvailability/{slotId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // Private patient appointments containing PII.
+    // Supports patient query: where('ownerId', '==', user.uid), limit(50)
+    // and admin queries: where('date', '==', ...), limit(100) / orderBy('createdAt', 'desc'), limit(60).
+    // Client writes are completely disabled; managed via server.js Admin SDK transactions.
+    match /appointments/{appointmentId} {
+      allow get, list: if isAuthenticated() &&
+                          (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create, update, delete: if false;
+    }
+
+    // Explicit default-deny fallback for all unmatched paths and subcollections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyDmjhE2uY6TBpJi78iPWcvQ4knayRuK10A",
+  "appId": "1:844271924595:web:63028f549e116aef980106",
+  "authDomain": "praxis-lane-ktpdm.firebaseapp.com",
+  "messagingSenderId": "844271924595",
+  "projectId": "praxis-lane-ktpdm",
+  "projectNumber": "844271924595",
+  "storageBucket": "praxis-lane-ktpdm.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "citamed-db"
+}

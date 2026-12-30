@@ -1,0 +1,19 @@
+# Starter Tier --no-build packaging:
+# Keep production node_modules/ and built dist/ unignored.
+.git/
+.gitignore
+.env
+.env.*
+.next/cache/
+node_modules/.cache/
+.cache/
+.turbo/
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo
+*.log
+/src/
+/eslint.config.js
+/tsconfig.json
+/vite.config.ts
