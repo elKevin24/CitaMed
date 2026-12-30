@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  AlertTriangle,
   Ban,
   BellRing,
   Calendar,
@@ -11,12 +12,17 @@ import {
   Phone,
   RefreshCw,
 } from 'lucide-react';
-import type { Appointment, ClinicSettings } from '../types';
+import type { Appointment, ClinicSettings, Specialty } from '../types';
 import { formatShortDate } from '../utils/schedule';
-import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
+import {
+  buildEmergencyClosureWhatsAppUrl,
+  buildPatientWhatsAppConfirmationUrl,
+} from '../utils/whatsapp';
 
 interface PendingRequestsInboxProps {
   pendingAppointments: Appointment[];
+  rescheduleQueue: Appointment[];
+  specialties: Specialty[];
   clinicSettings: ClinicSettings;
   onConfirm: (appointment: Appointment, afterAction?: 'whatsapp' | 'gcal') => Promise<void>;
   onReschedule: (appointment: Appointment) => void;
@@ -25,6 +31,8 @@ interface PendingRequestsInboxProps {
 
 export function PendingRequestsInbox({
   pendingAppointments,
+  rescheduleQueue,
+  specialties,
   clinicSettings,
   onConfirm,
   onReschedule,
@@ -32,9 +40,14 @@ export function PendingRequestsInbox({
 }: PendingRequestsInboxProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  if (pendingAppointments.length === 0) {
-    return null;
-  }
+  const combined = [
+    ...rescheduleQueue.map((a) => ({ appt: a, kind: 'reschedule' as const })),
+    ...pendingAppointments
+      .filter((p) => !rescheduleQueue.some((r) => r.id === p.id))
+      .map((a) => ({ appt: a, kind: 'pending' as const })),
+  ];
+
+  if (combined.length === 0) return null;
 
   async function runAction(id: string, fn: () => Promise<void>) {
     setBusyId(id);
@@ -46,27 +59,47 @@ export function PendingRequestsInbox({
   }
 
   return (
-    <section className="pending-inbox" aria-label="Solicitudes pendientes de confirmación">
+    <section className="pending-inbox" aria-label="Solicitudes pendientes y citas por reprogramar">
       <div className="pending-inbox-header">
         <div className="pending-inbox-title">
-          <BellRing size={17} color="#b45309" />
-          <strong>Solicitudes pendientes por confirmar ({pendingAppointments.length})</strong>
+          {rescheduleQueue.length > 0 ? (
+            <AlertTriangle size={17} color="#b45309" />
+          ) : (
+            <BellRing size={17} color="#b45309" />
+          )}
+          <strong>
+            Por atender: {pendingAppointments.length} solicitud(es) nueva(s)
+            {rescheduleQueue.length > 0 ? ` · ${rescheduleQueue.length} por reprogramar` : ''}
+          </strong>
         </div>
         <span className="field-hint">
-          Revisa la hora o muévela en el calendario y envía la confirmación al paciente.
+          Confirma, reagenda o avisa al paciente por WhatsApp / Google Calendar.
         </span>
       </div>
 
       <div className="pending-inbox-list">
-        {pendingAppointments.map((appt) => {
+        {combined.map(({ appt, kind }) => {
           const isBusy = busyId === appt.id;
-          const waUrl = buildPatientWhatsAppConfirmationUrl(appt, clinicSettings);
+          const duration = specialties.find((s) => s.id === appt.specialtyId)?.durationMinutes || 30;
+          const waUrl =
+            kind === 'reschedule'
+              ? buildEmergencyClosureWhatsAppUrl(
+                  appt,
+                  clinicSettings,
+                  appt.closureReason || 'Imprevisto del médico'
+                )
+              : buildPatientWhatsAppConfirmationUrl(appt, clinicSettings, duration);
+
           return (
             <article key={appt.id} className="pending-item">
               <div className="pending-item-info">
                 <div className="appointment-top">
                   <strong style={{ fontSize: '0.94rem' }}>{appt.patientName}</strong>
-                  <span className="badge badge-pendiente">Pendiente</span>
+                  {kind === 'reschedule' ? (
+                    <span className="badge badge-reschedule">Por reprogramar</span>
+                  ) : (
+                    <span className="badge badge-pendiente">Pendiente</span>
+                  )}
                   <span className="pending-slot-tag tabular">
                     <Calendar size={12} /> {formatShortDate(appt.date)} · <Clock size={12} /> {appt.time}
                   </span>
@@ -83,40 +116,59 @@ export function PendingRequestsInbox({
                       <Mail size={12} /> {appt.patientEmail}
                     </span>
                   )}
-                  <span className="field-hint">Motivo: {appt.reason}</span>
+                  <span className="field-hint">
+                    {kind === 'reschedule' && appt.closureReason
+                      ? `Motivo cierre: ${appt.closureReason}`
+                      : `Motivo: ${appt.reason}`}
+                  </span>
                 </div>
               </div>
 
               <div className="pending-item-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={isBusy}
-                  onClick={() => void runAction(appt.id, () => onConfirm(appt))}
-                >
-                  <CheckCircle2 size={14} />
-                  Confirmar
-                </button>
-                {waUrl && (
-                  <button
-                    type="button"
+                {kind === 'pending' && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={isBusy}
+                      onClick={() => void runAction(appt.id, () => onConfirm(appt))}
+                    >
+                      <CheckCircle2 size={14} />
+                      Confirmar
+                    </button>
+                    {waUrl && (
+                      <button
+                        type="button"
+                        className="btn btn-whatsapp btn-sm"
+                        disabled={isBusy}
+                        onClick={() => void runAction(appt.id, () => onConfirm(appt, 'whatsapp'))}
+                      >
+                        <MessageCircle size={14} />
+                        Confirmar + WhatsApp
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={isBusy}
+                      onClick={() => void runAction(appt.id, () => onConfirm(appt, 'gcal'))}
+                    >
+                      <CalendarCheck2 size={14} />
+                      Confirmar + GCal
+                    </button>
+                  </>
+                )}
+                {kind === 'reschedule' && waUrl && (
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="btn btn-whatsapp btn-sm"
-                    disabled={isBusy}
-                    onClick={() => void runAction(appt.id, () => onConfirm(appt, 'whatsapp'))}
                   >
                     <MessageCircle size={14} />
-                    Confirmar + WhatsApp
-                  </button>
+                    Avisar por WhatsApp
+                  </a>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={isBusy}
-                  onClick={() => void runAction(appt.id, () => onConfirm(appt, 'gcal'))}
-                >
-                  <CalendarCheck2 size={14} />
-                  Confirmar + GCal
-                </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -124,7 +176,7 @@ export function PendingRequestsInbox({
                   onClick={() => onReschedule(appt)}
                 >
                   <RefreshCw size={13} />
-                  Cambiar hora
+                  {kind === 'reschedule' ? 'Reprogramar' : 'Cambiar hora'}
                 </button>
                 <button
                   type="button"
@@ -133,7 +185,7 @@ export function PendingRequestsInbox({
                   onClick={() => void runAction(appt.id, () => onReject(appt.id))}
                 >
                   <Ban size={13} />
-                  Rechazar
+                  Cancelar
                 </button>
               </div>
             </article>

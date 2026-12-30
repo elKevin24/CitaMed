@@ -1,16 +1,16 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model (CitaMed v2)
+// Assumed Data Model (CitaMed v3)
 // ===============================================================
 //
 // This security rules file assumes the following Firestore collections
-// in database `citamed-db` (see firebase-blueprint.json):
+// in database `citamed-db` (see firebase-blueprint.json and src/types.ts):
 //
 // 1. Collection: /clinicSettings/{settingId}
 //    Document ID: singleton 'default'
 //    Public clinic contact information with ZERO patient PII.
-//    Written exclusively by the verified clinic admin via server.js (PUT /api/admin/settings).
+//    Written exclusively by server.js (PUT /api/admin/settings).
 //    Fields (all required):
 //      - clinicName: string (required, 2..100 chars)
 //      - clinicPhone: string (required, 0..30 chars)
@@ -21,10 +21,11 @@ rules_version = '2';
 // 2. Collection: /specialties/{specialtyId}
 //    Document ID: specialty slug matching `^[a-z0-9-]+$` (1..50 chars)
 //    Public clinical catalog with ZERO patient PII.
-//    Fields (all required; no extraneous fields permitted):
+//    Fields (no extraneous fields permitted):
 //      - id: string (required, immutable, 1..50 chars, matches ^[a-z0-9-]+$, equals specialtyId)
 //      - name: string (required, 1..80 chars)
 //      - doctorName: string (required, 1..80 chars)
+//      - doctorEmail: string (optional, 0..160 chars)
 //      - description: string (required, 1..240 chars)
 //      - durationMinutes: int (required, 10..120)
 //      - startHour: int (required, 0..23)
@@ -33,17 +34,40 @@ rules_version = '2';
 //      - displayOrder: int (required, 0..1000)
 //
 // 3. Collection: /staff/{staffEmail}
-//    Document ID: lowercase verified Google email of authorized reception/secretary staff
-//    Managed EXCLUSIVELY by the verified clinic admin via server.js (/api/admin/staff).
+//    Document ID: lowercase verified Google email of authorized clinic staff
+//    Managed EXCLUSIVELY via server.js Admin SDK.
 //    Fields:
 //      - email: string (required, lowercase, 1..160 chars, equals staffEmail)
 //      - name: string (required, 1..100 chars)
-//      - role: string (required, 'recepcion')
+//      - role: string (required, 'recepcion' | 'medico')
+//      - specialtyIds: list<string> (required, specialties assigned to this staff member)
+//      - canApproveClinicChanges: bool (required, allows medico director governance)
 //      - active: bool (required)
-//      - addedBy: string (required, 1..160 chars, admin email)
+//      - addedBy: string (required, 1..160 chars)
+//      - createdAt: string (required, ISO-8601 timestamp)
+//      - updatedAt: string (optional, ISO-8601 timestamp)
+//
+// 4. Collection: /accessRequests/{requestId}
+//    Document ID: auto-generated Firestore ID
+//    Critical team governance proposals (add/remove staff, add doctor, update specialty).
+//    Managed EXCLUSIVELY via server.js Admin SDK.
+//    Fields:
+//      - type: string (required, 'add_staff' | 'remove_staff' | 'add_doctor' | 'update_specialty')
+//      - status: string (required, 'pendiente' | 'aprobada' | 'rechazada')
+//      - requestedByEmail: string (required, lowercase, 1..160 chars)
+//      - requestedByName: string (required, 1..100 chars)
+//      - requestedByRole: string (required, 'recepcion' | 'medico' | 'admin')
+//      - targetEmail: string (optional, 0..160 chars)
+//      - targetName: string (optional, 0..100 chars)
+//      - targetRole: string (optional, 'recepcion' | 'medico')
+//      - targetSpecialtyIds: list<string> (required)
+//      - specialtyPayload: map (optional)
+//      - reason: string (required, 1..300 chars)
+//      - reviewedByEmail: string (optional, 0..160 chars)
+//      - reviewedAt: string (optional, ISO-8601 timestamp)
 //      - createdAt: string (required, ISO-8601 timestamp)
 //
-// 4. Collection: /slotAvailability/{slotId}
+// 5. Collection: /slotAvailability/{slotId}
 //    Document ID: deterministic `{specialtyId}_{YYYY-MM-DD}_{HHMM}`
 //    Public non-PII schedule occupancy view (booked or blocked slots only).
 //    Written exclusively by server.js via firebase-admin/firestore transactions.
@@ -55,27 +79,30 @@ rules_version = '2';
 //      - blockLabel: string (optional, 0..80 chars, non-PII public label)
 //      - updatedAt: string (required, ISO-8601 timestamp)
 //
-// 5. Collection: /appointments/{appointmentId}
+// 6. Collection: /appointments/{appointmentId}
 //    Document ID: auto-generated Firestore ID
-//    Private patient appointment records containing PII, recurring series metadata,
-//    atomic reschedule tracking, and optional Google Calendar event links.
-//    Written exclusively by server.js via firebase-admin/firestore transactions
-//    after verifying Firebase Auth ID tokens with adminAuth.verifyIdToken().
+//    Private patient appointment records containing PII, strictly isolated by specialtyId.
+//    Patients NEVER log in; they receive confirmations via WhatsApp / Google Calendar.
+//    Written exclusively by server.js via firebase-admin/firestore transactions.
 //    Fields:
-//      - ownerId: string (required, 1..128 chars, Firebase Auth UID or 'recepcion:<uid>')
+//      - ownerId: string (required, 1..128 chars)
 //      - patientName: string (required, 1..100 chars)
-//      - patientEmail: string (optional for reception phone/in-person bookings; lowercase, 0..160 chars)
+//      - patientEmail: string (required, lowercase, 0..160 chars)
 //      - patientPhone: string (optional, 0..30 chars)
 //      - specialtyId: string (required, 1..50 chars, ^[a-z0-9-]+$)
 //      - specialtyName: string (required, 1..80 chars)
 //      - doctorName: string (required, 1..80 chars)
 //      - date: string (required, YYYY-MM-DD)
 //      - time: string (required, HH:MM)
-//      - slotId: string (required, 1..80 chars, deterministic slotAvailability ID)
+//      - slotId: string (required, 1..80 chars)
 //      - reason: string (required, 1..300 chars)
 //      - status: string (required, 'pendiente' | 'confirmada' | 'en_consulta' | 'completada' | 'cancelada')
-//      - adminNotes: string (optional, 0..300 chars)
-//      - bookedByRole: string (required, 'paciente' | 'recepcion')
+//      - needsReschedule: bool (optional)
+//      - closureReason: string (optional, 0..120 chars)
+//      - adminNotes: string (optional, 0..400 chars)
+//      - notesUpdatedBy: string (optional, 0..120 chars)
+//      - notesUpdatedAt: string (optional, ISO-8601 timestamp)
+//      - bookedByRole: string (required, 'paciente' | 'recepcion' | 'medico')
 //      - bookingChannel: string (required, 'web' | 'llamada' | 'whatsapp' | 'presencial')
 //      - bookedByEmail: string (optional, 0..160 chars)
 //      - recurrence: string (required, 'unica' | 'semanal' | 'quincenal' | 'mensual')
@@ -88,17 +115,18 @@ rules_version = '2';
 //      - updatedAt: string (required, ISO-8601 timestamp)
 //
 // ===============================================================
-// Access Matrix (CitaMed v2)
+// Access Matrix (CitaMed v3)
 // ===============================================================
 //
-// | Collection        | Unauthenticated      | Authenticated Patient                   | Reception Staff (/staff active)       | Verified Admin (kevcordon5@gmail.com)  |
-// |-------------------|----------------------|-----------------------------------------|---------------------------------------|----------------------------------------|
-// | /clinicSettings   | get ('default' only) | get ('default' only)                    | get ('default' only)                  | get ('default' only; writes via Admin) |
-// | /specialties      | get, list            | get, list                               | get, list                             | get, list, create, update, delete      |
-// | /staff            | DENY                 | get (own verified email only)           | get (own verified email only)         | get, list (writes via Admin SDK only)  |
-// | /slotAvailability | get, list            | get, list                               | get, list (writes via Admin SDK only) | get, list (writes via Admin SDK only)  |
-// | /appointments     | DENY                 | get, list (own ownerId / verified email)| get, list (writes via Admin SDK only) | get, list (writes via Admin SDK only)  |
-// | /{document=**}    | DENY                 | DENY                                    | DENY                                  | DENY                                   |
+// | Collection        | Public (no login)    | Active Reception/Medico (/staff)               | Medico Director (canApproveClinicChanges) | Admin Master (kevcordon5@gmail.com)    |
+// |-------------------|----------------------|------------------------------------------------|-------------------------------------------|----------------------------------------|
+// | /clinicSettings   | get ('default' only) | get ('default' only)                           | get ('default' only)                      | get ('default' only; writes via Admin) |
+// | /specialties      | get, list            | get, list                                      | get, list                                 | get, list, create, update, delete      |
+// | /staff            | DENY                 | get (own email; medico: overlapping specialty) | get (own / overlapping specialty)         | get, list (writes via Admin SDK only)  |
+// | /accessRequests   | DENY                 | get, list (requester or medico w/ overlap)     | get, list (all requests)                  | get, list (writes via Admin SDK only)  |
+// | /slotAvailability | get, list            | get, list (writes via Admin SDK only)          | get, list (writes via Admin SDK only)     | get, list (writes via Admin SDK only)  |
+// | /appointments     | DENY                 | get, list (strictly scoped by specialtyIds)    | get, list (strictly scoped by specialtyIds)| get, list (writes via Admin SDK only) |
+// | /{document=**}    | DENY                 | DENY                                           | DENY                                      | DENY                                   |
 //
 // ===============================================================
 
@@ -114,22 +142,64 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Single bootstrapped clinic administrator check (verified email only, no DB lookup).
-    function isAdmin() {
+    // Check if the caller has a verified email claim string.
+    function hasVerifiedEmail() {
       return isAuthenticated() &&
-             request.auth.token.email == 'kevcordon5@gmail.com' &&
+             request.auth.token.email is string &&
              request.auth.token.email_verified == true;
     }
 
-    // Authorized reception/secretary staff check (explicitly lower-privileged than admin;
-    // cannot manage /staff or /specialties).
-    function isReceptionStaff() {
-      return isAuthenticated() &&
-             request.auth.token.email is string &&
-             request.auth.token.email_verified == true &&
-             exists(/databases/$(database)/documents/staff/$(request.auth.token.email.lower())) &&
-             get(/databases/$(database)/documents/staff/$(request.auth.token.email.lower())).data.active == true &&
-             get(/databases/$(database)/documents/staff/$(request.auth.token.email.lower())).data.role == 'recepcion';
+    // Return the caller's verified email in lowercase.
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    // Single bootstrapped Admin Master check (verified email only, no DB lookup).
+    function isAdmin() {
+      return hasVerifiedEmail() &&
+             callerEmail() == 'kevcordon5@gmail.com';
+    }
+
+    // Check if the caller has a corresponding /staff/{email} document.
+    function hasStaffDoc() {
+      return hasVerifiedEmail() &&
+             exists(/databases/$(database)/documents/staff/$(callerEmail()));
+    }
+
+    // Return the caller's /staff/{email} document data (Firestore caches repeated gets per rule eval).
+    function staffData() {
+      return get(/databases/$(database)/documents/staff/$(callerEmail())).data;
+    }
+
+    // Verify the caller is active reception or medico staff assigned to specialtyId.
+    function hasStaffAccessToSpecialty(specialtyId) {
+      return hasStaffDoc() &&
+             specialtyId is string &&
+             staffData().active == true &&
+             staffData().role in ['recepcion', 'medico'] &&
+             'specialtyIds' in staffData() &&
+             staffData().specialtyIds is list &&
+             specialtyId in staffData().specialtyIds;
+    }
+
+    // Verify the caller is an active Medico Director authorized to approve clinic-wide changes.
+    function isClinicApprover() {
+      return hasStaffDoc() &&
+             staffData().active == true &&
+             staffData().role == 'medico' &&
+             'canApproveClinicChanges' in staffData() &&
+             staffData().canApproveClinicChanges == true;
+    }
+
+    // Verify the caller is an active medico whose specialtyIds overlap with targetSpecialtyIds.
+    function isDoctorOverlappingSpecialties(targetSpecialtyIds) {
+      return hasStaffDoc() &&
+             staffData().active == true &&
+             staffData().role == 'medico' &&
+             'specialtyIds' in staffData() &&
+             staffData().specialtyIds is list &&
+             targetSpecialtyIds is list &&
+             staffData().specialtyIds.hasAny(targetSpecialtyIds);
     }
 
     // Validate that the target map contains all required keys.
@@ -147,11 +217,17 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Validate a non-empty bounded string.
+    // Validate a bounded string.
     function isValidBoundedString(value, minLen, maxLen) {
       return value is string &&
              value.size() >= minLen &&
              value.size() <= maxLen;
+    }
+
+    // Validate an optional bounded string (absent or valid string within bounds).
+    function isValidOptionalBoundedString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             isValidBoundedString(data[field], minLen, maxLen);
     }
 
     // Validate a specialty slug matching firebase-blueprint.json (^[a-z0-9-]+$, 1..50 chars).
@@ -176,12 +252,25 @@ service cloud.firestore {
         'active',
         'displayOrder'
       ];
+      let allowedFields = [
+        'id',
+        'name',
+        'doctorName',
+        'doctorEmail',
+        'description',
+        'durationMinutes',
+        'startHour',
+        'endHour',
+        'active',
+        'displayOrder'
+      ];
 
       return hasRequiredFields(data, requiredFields) &&
-             hasOnlyAllowedFields(data, requiredFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
              isValidSpecialtySlug(data.id) &&
              isValidBoundedString(data.name, 1, 80) &&
              isValidBoundedString(data.doctorName, 1, 80) &&
+             isValidOptionalBoundedString(data, 'doctorEmail', 0, 160) &&
              isValidBoundedString(data.description, 1, 240) &&
              data.durationMinutes is int &&
              data.durationMinutes >= 10 &&
@@ -204,15 +293,14 @@ service cloud.firestore {
 
     // Public clinic contact settings singleton (clinicSettings/default, zero patient PII).
     // Supports unauthenticated single-doc get: doc(db, 'clinicSettings', 'default').
-    // Client list and writes are completely disabled; managed via PUT /api/admin/settings (requireAdmin).
+    // Client list and writes are completely disabled; managed via PUT /api/admin/settings.
     match /clinicSettings/{settingId} {
       allow get: if settingId == 'default';
-      allow list: if false;
-      allow create, update, delete: if false;
+      allow list, create, update, delete: if false;
     }
 
-    // Public clinical catalog (zero PII).
-    // Supports unauthenticated query: orderBy('displayOrder', 'asc'), limit(20).
+    // Public clinical catalog (zero patient PII).
+    // Supports unauthenticated query: orderBy('displayOrder', 'asc'), limit(30).
     match /specialties/{specialtyId} {
       allow get, list: if true;
       allow create: if isAdmin() &&
@@ -225,16 +313,31 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Reception/secretary staff allowlist managed ONLY by admin via backend (/api/admin/staff).
-    // Staff members can only get their own verified email document; only admin can list.
-    // Client writes are completely disabled; managed via server.js Admin SDK after verifyIdToken + requireAdmin.
+    // Clinic staff roster (secretaries & doctors) managed EXCLUSIVELY via server.js Admin SDK.
+    // Get: Admin Master, the staff member themselves (verified email), or an active medico
+    // whose specialtyIds overlap with the target staff member's specialtyIds.
+    // List: Admin Master only (the app uses GET /api/admin/staff for scoped listing).
     match /staff/{staffEmail} {
       allow get: if isAdmin() ||
-                    (isAuthenticated() &&
-                     request.auth.token.email is string &&
-                     request.auth.token.email_verified == true &&
-                     request.auth.token.email.lower() == staffEmail);
+                    (hasVerifiedEmail() && staffEmail == callerEmail()) ||
+                    (resource != null &&
+                     'specialtyIds' in resource.data &&
+                     isDoctorOverlappingSpecialties(resource.data.specialtyIds));
       allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Critical team governance requests managed EXCLUSIVELY via server.js Admin SDK.
+    // Get/List: Admin Master, the requester, an active Medico Director (isClinicApprover),
+    // or an active medico whose specialtyIds overlap with resource.data.targetSpecialtyIds.
+    match /accessRequests/{requestId} {
+      allow get, list: if isAdmin() ||
+                          (hasVerifiedEmail() &&
+                           (('requestedByEmail' in resource.data &&
+                             resource.data.requestedByEmail == callerEmail()) ||
+                            isClinicApprover() ||
+                            ('targetSpecialtyIds' in resource.data &&
+                             isDoctorOverlappingSpecialties(resource.data.targetSpecialtyIds))));
       allow create, update, delete: if false;
     }
 
@@ -249,23 +352,25 @@ service cloud.firestore {
     }
 
     // Private patient appointments containing PII.
-    // Supports patient queries:
-    //   - where('patientEmail', '==', user.email.toLowerCase()), limit(50)
-    //   - where('ownerId', '==', user.uid), limit(50)
-    // and reception/admin queries:
-    //   - where('date', '==', ...), limit(100)
+    // Patients never log in (no ownerId/patientEmail reads).
+    // Strictly isolated to Admin Master or active staff whose specialtyIds includes specialtyId.
+    // Supports Admin queries:
     //   - where('date', '>=', weekStart), where('date', '<=', weekEnd), limit(180)
+    //   - where('date', '==', selectedDate | adminDateFilter), limit(100)
     //   - where('status', '==', 'pendiente'), limit(30)
+    //   - where('needsReschedule', '==', true), limit(30)
     //   - orderBy('createdAt', 'desc'), limit(60)
+    // Supports Staff queries (scoped by specialtyId):
+    //   - where('specialtyId', 'in', allowedIds), where('date', '>=', weekStart), where('date', '<=', weekEnd), limit(180)
+    //   - where('specialtyId', 'in', allowedIds), where('date', '==', selectedDate | adminDateFilter), limit(100)
+    //   - where('specialtyId', 'in', allowedIds), where('status', '==', 'pendiente'), limit(30)
+    //   - where('specialtyId', 'in', allowedIds), where('needsReschedule', '==', true), limit(30)
+    //   - where('specialtyId', 'in', allowedIds), limit(80)
     // Client writes are completely disabled; managed via server.js Admin SDK transactions.
     match /appointments/{appointmentId} {
-      allow get, list: if isAuthenticated() &&
-                          (resource.data.ownerId == request.auth.uid ||
-                           (request.auth.token.email is string &&
-                            request.auth.token.email_verified == true &&
-                            resource.data.patientEmail == request.auth.token.email.lower()) ||
-                           isAdmin() ||
-                           isReceptionStaff());
+      allow get, list: if isAdmin() ||
+                          ('specialtyId' in resource.data &&
+                           hasStaffAccessToSpecialty(resource.data.specialtyId));
       allow create, update, delete: if false;
     }
 

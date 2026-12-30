@@ -4,7 +4,9 @@ export type RecurrenceType = 'unica' | 'semanal' | 'quincenal' | 'mensual';
 
 export type BookingChannel = 'web' | 'llamada' | 'whatsapp' | 'presencial';
 
-export type UserRole = 'admin' | 'recepcion' | 'paciente';
+export type StaffRole = 'recepcion' | 'medico';
+
+export type UserRole = 'admin' | StaffRole | 'unauthorized' | 'public';
 
 export interface ClinicSettings {
   clinicName: string;
@@ -18,6 +20,7 @@ export interface Specialty {
   id: string;
   name: string;
   doctorName: string;
+  doctorEmail?: string;
   description: string;
   durationMinutes: number;
   startHour: number;
@@ -30,10 +33,50 @@ export interface StaffMember {
   id: string;
   email: string;
   name: string;
-  role: 'recepcion';
+  role: StaffRole;
+  specialtyIds: string[];
+  canApproveClinicChanges: boolean;
   active: boolean;
   addedBy: string;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export type AccessRequestType = 'add_staff' | 'remove_staff' | 'add_doctor' | 'update_specialty';
+
+export interface AccessRequest {
+  id: string;
+  type: AccessRequestType;
+  status: 'pendiente' | 'aprobada' | 'rechazada';
+  requestedByEmail: string;
+  requestedByName: string;
+  requestedByRole: 'recepcion' | 'medico' | 'admin';
+  targetEmail: string;
+  targetName: string;
+  targetRole: StaffRole;
+  targetSpecialtyIds: string[];
+  specialtyPayload?: {
+    id: string;
+    name: string;
+    doctorName: string;
+    doctorEmail?: string;
+    description?: string;
+    startHour: number;
+    endHour: number;
+    durationMinutes: number;
+  } | null;
+  reason: string;
+  reviewedByEmail?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
+
+export interface PatientSuggestion {
+  patientName: string;
+  patientPhone: string;
+  patientEmail: string;
+  lastVisitDate: string;
+  lastSpecialtyName: string;
 }
 
 export interface SlotAvailability {
@@ -60,8 +103,12 @@ export interface Appointment {
   slotId: string;
   reason: string;
   status: AppointmentStatus;
+  needsReschedule?: boolean;
+  closureReason?: string;
   adminNotes?: string;
-  bookedByRole?: 'paciente' | 'recepcion';
+  notesUpdatedBy?: string;
+  notesUpdatedAt?: string;
+  bookedByRole?: 'paciente' | 'recepcion' | 'medico';
   bookingChannel?: BookingChannel;
   bookedByEmail?: string;
   recurrence?: RecurrenceType;
@@ -78,4 +125,15 @@ export interface SlotConflict {
   date: string;
   time: string;
   status: 'booked' | 'blocked';
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  name: string;
+  isAdmin: boolean;
+  isStaff: boolean;
+  role: UserRole;
+  specialtyIds: string[];
+  canApproveClinicChanges: boolean;
 }

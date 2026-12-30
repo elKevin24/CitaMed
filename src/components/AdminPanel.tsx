@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Ban,
   Building2,
   Calendar,
@@ -14,19 +15,22 @@ import {
   RefreshCw,
   Repeat,
   Save,
-  Trash2,
+  Stethoscope,
   Unlock,
   User as UserIcon,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import type {
+  AccessRequest,
+  AccessRequestType,
   Appointment,
   AppointmentStatus,
   ClinicSettings,
   SlotAvailability,
   Specialty,
   StaffMember,
+  StaffRole,
+  UserProfile,
 } from '../types';
 import {
   buildSlotId,
@@ -37,9 +41,10 @@ import {
   getTodayIso,
 } from '../utils/schedule';
 import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
+import { TeamApprovalsPanel } from './TeamApprovalsPanel';
 
 interface AdminPanelProps {
-  isAdmin: boolean;
+  profile: UserProfile;
   clinicSettings: ClinicSettings;
   onSaveClinicSettings: (payload: {
     clinicName: string;
@@ -48,6 +53,7 @@ interface AdminPanelProps {
     address: string;
   }) => Promise<void>;
   specialties: Specialty[];
+  visibleSpecialties: Specialty[];
   appointments: Appointment[];
   loadingAppointments: boolean;
   adminDateFilter: string;
@@ -56,6 +62,7 @@ interface AdminPanelProps {
   onSelectedDateChange: (nextDate: string) => void;
   slotMap: Map<string, SlotAvailability>;
   onOpenRescheduleModal: (appointment: Appointment) => void;
+  onOpenCloseDay: () => void;
   onUpdateAppointment: (
     appointmentId: string,
     payload: { status?: AppointmentStatus; adminNotes?: string }
@@ -69,10 +76,53 @@ interface AdminPanelProps {
   onUnblockSlot: (slotId: string) => Promise<void>;
   onRequestCalendarSync: (appointment: Appointment) => void;
   staffMembers: StaffMember[];
-  loadingStaff: boolean;
-  onLoadStaff: () => Promise<void>;
-  onAddStaff: (payload: { email: string; name: string }) => Promise<void>;
-  onRemoveStaff: (email: string) => Promise<void>;
+  accessRequests: AccessRequest[];
+  onRefreshTeam: () => Promise<void>;
+  onSaveStaffDirect: (payload: {
+    email: string;
+    name: string;
+    role: StaffRole;
+    specialtyIds: string[];
+    canApproveClinicChanges?: boolean;
+  }) => Promise<void>;
+  onRemoveStaffDirect: (email: string, unlinkSpecialtyId?: string) => Promise<void>;
+  onSubmitAccessRequest: (payload: {
+    type: AccessRequestType;
+    targetEmail?: string;
+    targetName?: string;
+    targetRole?: StaffRole;
+    targetSpecialtyIds?: string[];
+    specialtyPayload?: {
+      name: string;
+      doctorName: string;
+      description?: string;
+      startHour: number;
+      endHour: number;
+      durationMinutes: number;
+    };
+    reason: string;
+  }) => Promise<void>;
+  onDecideAccessRequest: (requestId: string, decision: 'approve' | 'reject') => Promise<void>;
+  onCreateSpecialty: (payload: {
+    name: string;
+    doctorName: string;
+    doctorEmail?: string;
+    description?: string;
+    startHour: number;
+    endHour: number;
+    durationMinutes: number;
+  }) => Promise<void>;
+  onUpdateSpecialty: (
+    specialtyId: string,
+    payload: Partial<{
+      doctorName: string;
+      doctorEmail: string;
+      description: string;
+      startHour: number;
+      endHour: number;
+      durationMinutes: number;
+    }>
+  ) => Promise<void>;
 }
 
 const STATUS_OPTIONS: { value: 'todas' | AppointmentStatus; label: string }[] = [
@@ -98,10 +148,11 @@ function getChannelLabel(channel?: string): string {
 }
 
 export function AdminPanel({
-  isAdmin,
+  profile,
   clinicSettings,
   onSaveClinicSettings,
   specialties,
+  visibleSpecialties,
   appointments,
   loadingAppointments,
   adminDateFilter,
@@ -110,30 +161,44 @@ export function AdminPanel({
   onSelectedDateChange,
   slotMap,
   onOpenRescheduleModal,
+  onOpenCloseDay,
   onUpdateAppointment,
   onBlockSlots,
   onUnblockSlot,
   onRequestCalendarSync,
   staffMembers,
-  loadingStaff,
-  onLoadStaff,
-  onAddStaff,
-  onRemoveStaff,
+  accessRequests,
+  onRefreshTeam,
+  onSaveStaffDirect,
+  onRemoveStaffDirect,
+  onSubmitAccessRequest,
+  onDecideAccessRequest,
+  onCreateSpecialty,
+  onUpdateSpecialty,
 }: AdminPanelProps) {
-  const [subTab, setSubTab] = useState<'lista' | 'disponibilidad' | 'equipo' | 'consultorio'>('lista');
+  const canManageClinic = profile.isAdmin || profile.canApproveClinicChanges;
+  const isDoctor = profile.role === 'medico';
+  const [subTab, setSubTab] = useState<'lista' | 'disponibilidad' | 'equipo' | 'doctores' | 'consultorio'>('lista');
   const [statusFilter, setStatusFilter] = useState<'todas' | AppointmentStatus>('todas');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [busyApptId, setBusyApptId] = useState<string | null>(null);
 
-  const [blockSpecialtyId, setBlockSpecialtyId] = useState<string>(specialties[0]?.id || 'medicina-general');
+  const [blockSpecialtyId, setBlockSpecialtyId] = useState<string>(visibleSpecialties[0]?.id || '');
   const [blockLabel, setBlockLabel] = useState('Agenda cerrada');
   const [busySlotId, setBusySlotId] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
 
-  const [staffName, setStaffName] = useState('');
-  const [staffEmail, setStaffEmail] = useState('');
-  const [staffBusy, setStaffBusy] = useState(false);
+  // Specialty editor state (forward-only schedule updates)
+  const [newSpecName, setNewSpecName] = useState('');
+  const [newSpecDoctor, setNewSpecDoctor] = useState('');
+  const [newSpecEmail, setNewSpecEmail] = useState('');
+  const [newSpecStart, setNewSpecStart] = useState(8);
+  const [newSpecEnd, setNewSpecEnd] = useState(17);
+  const [newSpecDuration, setNewSpecDuration] = useState(30);
+  const [creatingSpec, setCreatingSpec] = useState(false);
+  const [specEdits, setSpecEdits] = useState<Record<string, { startHour: number; endHour: number; durationMinutes: number; doctorEmail: string }>>({});
 
+  // Clinic settings state
   const [clinicName, setClinicName] = useState(clinicSettings.clinicName);
   const [clinicPhone, setClinicPhone] = useState(clinicSettings.clinicPhone);
   const [whatsappPhone, setWhatsappPhone] = useState(clinicSettings.whatsappPhone);
@@ -148,31 +213,39 @@ export function AdminPanel({
   }, [clinicSettings]);
 
   useEffect(() => {
-    if (subTab === 'equipo' && isAdmin) {
-      void onLoadStaff();
+    if (!visibleSpecialties.some((s) => s.id === blockSpecialtyId) && visibleSpecialties[0]) {
+      setBlockSpecialtyId(visibleSpecialties[0].id);
     }
-  }, [subTab, isAdmin, onLoadStaff]);
+  }, [visibleSpecialties, blockSpecialtyId]);
+
+  useEffect(() => {
+    if (subTab === 'equipo') {
+      void onRefreshTeam();
+    }
+  }, [subTab, onRefreshTeam]);
 
   const activeBlockSpecialty =
-    specialties.find((s) => s.id === blockSpecialtyId) || specialties[0] || null;
+    visibleSpecialties.find((s) => s.id === blockSpecialtyId) || visibleSpecialties[0] || null;
 
-  const filteredAppointments = useMemo(() => {
-    return appointments.filter((a) => {
-      if (statusFilter !== 'todas' && a.status !== statusFilter) return false;
-      return true;
-    });
-  }, [appointments, statusFilter]);
+  const filteredAppointments = useMemo(
+    () => appointments.filter((a) => statusFilter === 'todas' || a.status === statusFilter),
+    [appointments, statusFilter]
+  );
 
-  const counts = useMemo(() => {
-    return appointments.reduce(
-      (acc, item) => {
-        acc.total += 1;
-        acc[item.status] += 1;
-        return acc;
-      },
-      { total: 0, pendiente: 0, confirmada: 0, en_consulta: 0, completada: 0, cancelada: 0 }
-    );
-  }, [appointments]);
+  const counts = useMemo(
+    () =>
+      appointments.reduce(
+        (acc, item) => {
+          acc.total += 1;
+          acc[item.status] += 1;
+          return acc;
+        },
+        { total: 0, pendiente: 0, confirmada: 0, en_consulta: 0, completada: 0, cancelada: 0 }
+      ),
+    [appointments]
+  );
+
+  const pendingReqCount = accessRequests.filter((r) => r.status === 'pendiente').length;
 
   const daySlots = useMemo(() => {
     if (!activeBlockSpecialty) return [];
@@ -183,31 +256,11 @@ export function AdminPanel({
     );
   }, [activeBlockSpecialty]);
 
-  async function handleStatusChange(apptId: string, status: AppointmentStatus) {
-    setBusyApptId(apptId);
-    try {
-      await onUpdateAppointment(apptId, { status });
-    } finally {
-      setBusyApptId(null);
-    }
-  }
-
-  async function handleSaveNotes(appt: Appointment) {
-    setBusyApptId(appt.id);
-    try {
-      const value = notesDraft[appt.id] ?? appt.adminNotes ?? '';
-      await onUpdateAppointment(appt.id, { adminNotes: value });
-    } finally {
-      setBusyApptId(null);
-    }
-  }
-
   async function handleToggleSlot(time: string) {
     if (!activeBlockSpecialty) return;
     const slotId = buildSlotId(activeBlockSpecialty.id, selectedDate, time);
     const current = slotMap.get(slotId);
     if (current?.status === 'booked') return;
-
     setBusySlotId(slotId);
     try {
       if (current?.status === 'blocked') {
@@ -231,8 +284,7 @@ export function AdminPanel({
       const hour = Number(t.split(':')[0]);
       if (range === 'morning' && hour >= 12) return false;
       if (range === 'afternoon' && hour < 12) return false;
-      const slotId = buildSlotId(activeBlockSpecialty.id, selectedDate, t);
-      return !slotMap.has(slotId);
+      return !slotMap.has(buildSlotId(activeBlockSpecialty.id, selectedDate, t));
     });
     if (targetTimes.length === 0) return;
     setBatchBusy(true);
@@ -248,34 +300,6 @@ export function AdminPanel({
     }
   }
 
-  async function handleAddStaffSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!staffName.trim() || !staffEmail.trim()) return;
-    setStaffBusy(true);
-    try {
-      await onAddStaff({ name: staffName.trim(), email: staffEmail.trim().toLowerCase() });
-      setStaffName('');
-      setStaffEmail('');
-    } finally {
-      setStaffBusy(false);
-    }
-  }
-
-  async function handleSaveSettingsSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setSavingSettings(true);
-    try {
-      await onSaveClinicSettings({
-        clinicName: clinicName.trim() || 'Consultorio CitaMed',
-        clinicPhone: clinicPhone.trim(),
-        whatsappPhone: whatsappPhone.trim(),
-        address: address.trim(),
-      });
-    } finally {
-      setSavingSettings(false);
-    }
-  }
-
   return (
     <div>
       <div className="kpi-row tabular">
@@ -285,27 +309,19 @@ export function AdminPanel({
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Pendientes</div>
-          <div className="kpi-value" style={{ color: 'var(--status-pendiente-text)' }}>
-            {counts.pendiente}
-          </div>
+          <div className="kpi-value" style={{ color: 'var(--status-pendiente-text)' }}>{counts.pendiente}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Confirmadas</div>
-          <div className="kpi-value" style={{ color: 'var(--status-confirmada-text)' }}>
-            {counts.confirmada}
-          </div>
+          <div className="kpi-value" style={{ color: 'var(--status-confirmada-text)' }}>{counts.confirmada}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">En consulta</div>
-          <div className="kpi-value" style={{ color: '#0369a1' }}>
-            {counts.en_consulta}
-          </div>
+          <div className="kpi-value" style={{ color: '#0369a1' }}>{counts.en_consulta}</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">Completadas</div>
-          <div className="kpi-value" style={{ color: 'var(--status-completada-text)' }}>
-            {counts.completada}
-          </div>
+          <div className="kpi-value" style={{ color: 'var(--status-completada-text)' }}>{counts.completada}</div>
         </div>
       </div>
 
@@ -316,8 +332,7 @@ export function AdminPanel({
           className={`btn ${subTab === 'lista' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setSubTab('lista')}
         >
-          <List size={16} />
-          Lista de citas
+          <List size={16} /> Lista de citas
         </button>
         <button
           id="admin-tab-blocks"
@@ -325,30 +340,40 @@ export function AdminPanel({
           className={`btn ${subTab === 'disponibilidad' ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => setSubTab('disponibilidad')}
         >
-          <Lock size={16} />
-          Bloqueo de horarios
+          <Lock size={16} /> Bloqueo de horarios
         </button>
-        {isAdmin && (
-          <>
-            <button
-              id="admin-tab-staff"
-              type="button"
-              className={`btn ${subTab === 'equipo' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setSubTab('equipo')}
-            >
-              <Users size={16} />
-              Equipo y secretarias
-            </button>
-            <button
-              id="admin-tab-clinic"
-              type="button"
-              className={`btn ${subTab === 'consultorio' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setSubTab('consultorio')}
-            >
-              <Building2 size={16} />
-              Contacto y WhatsApp
-            </button>
-          </>
+        <button
+          id="admin-tab-team"
+          type="button"
+          className={`btn ${subTab === 'equipo' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setSubTab('equipo')}
+        >
+          <Users size={16} /> Equipo y Aprobaciones
+          {pendingReqCount > 0 && (
+            <span className="badge badge-pendiente" style={{ padding: '0.06rem 0.42rem' }}>
+              {pendingReqCount}
+            </span>
+          )}
+        </button>
+        {(canManageClinic || isDoctor) && (
+          <button
+            id="admin-tab-doctors"
+            type="button"
+            className={`btn ${subTab === 'doctores' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setSubTab('doctores')}
+          >
+            <Stethoscope size={16} /> Doctores y horarios
+          </button>
+        )}
+        {canManageClinic && (
+          <button
+            id="admin-tab-clinic"
+            type="button"
+            className={`btn ${subTab === 'consultorio' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setSubTab('consultorio')}
+          >
+            <Building2 size={16} /> Contacto y WhatsApp
+          </button>
         )}
       </div>
 
@@ -356,9 +381,7 @@ export function AdminPanel({
         <div className="card">
           <div className="admin-filters">
             <div className="field-group" style={{ minWidth: 190 }}>
-              <label htmlFor="admin-date-filter" className="field-label">
-                Filtrar por fecha
-              </label>
+              <label htmlFor="admin-date-filter" className="field-label">Filtrar por fecha</label>
               <div style={{ display: 'flex', gap: '0.45rem' }}>
                 <input
                   id="admin-date-filter"
@@ -368,17 +391,12 @@ export function AdminPanel({
                   onChange={(e) => onAdminDateFilterChange(e.target.value)}
                 />
                 {adminDateFilter && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onAdminDateFilterChange('')}
-                  >
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onAdminDateFilterChange('')}>
                     Recientes
                   </button>
                 )}
               </div>
             </div>
-
             <div className="field-group" style={{ flex: 1 }}>
               <span className="field-label">Estado de cita</span>
               <div className="admin-status-bar">
@@ -417,7 +435,8 @@ export function AdminPanel({
                 const isBusy = busyApptId === appt.id;
                 const currentNote = notesDraft[appt.id] ?? appt.adminNotes ?? '';
                 const isRecurring = Boolean(appt.seriesId && (appt.occurrenceTotal || 1) > 1);
-                const waUrl = buildPatientWhatsAppConfirmationUrl(appt, clinicSettings);
+                const duration = specialties.find((s) => s.id === appt.specialtyId)?.durationMinutes || 30;
+                const waUrl = buildPatientWhatsAppConfirmationUrl(appt, clinicSettings, duration);
                 return (
                   <article key={appt.id} className="appointment-row">
                     <div className="appointment-main">
@@ -426,6 +445,7 @@ export function AdminPanel({
                           {appt.specialtyName} · {appt.date} {appt.time}
                         </span>
                         <span className={`badge badge-${appt.status}`}>{getStatusLabel(appt.status)}</span>
+                        {appt.needsReschedule && <span className="badge badge-reschedule">Por reprogramar</span>}
                         <span className="badge badge-channel">{getChannelLabel(appt.bookingChannel)}</span>
                         {isRecurring && (
                           <span className="badge badge-series">
@@ -433,31 +453,20 @@ export function AdminPanel({
                             {getRecurrenceLabel(appt.recurrence)} · {appt.occurrenceIndex}/{appt.occurrenceTotal}
                           </span>
                         )}
-                        {appt.googleCalendarEventId && (
-                          <span className="badge badge-confirmada">
-                            <CalendarCheck2 size={11} /> En Calendar
-                          </span>
-                        )}
-                        {appt.rescheduledFrom && (
-                          <span className="field-hint">Antes: {appt.rescheduledFrom}</span>
-                        )}
                       </div>
 
                       <div className="appointment-details">
                         <span className="appointment-detail-item">
-                          <UserIcon size={14} />
-                          <strong>{appt.patientName}</strong>
+                          <UserIcon size={14} /> <strong>{appt.patientName}</strong>
                         </span>
                         {appt.patientPhone && (
                           <span className="appointment-detail-item tabular">
-                            <Phone size={14} />
-                            {appt.patientPhone}
+                            <Phone size={14} /> {appt.patientPhone}
                           </span>
                         )}
                         {appt.patientEmail ? (
                           <span className="appointment-detail-item">
-                            <Mail size={14} />
-                            {appt.patientEmail}
+                            <Mail size={14} /> {appt.patientEmail}
                           </span>
                         ) : (
                           <span className="field-hint">Sin correo (agendada por teléfono/presencial)</span>
@@ -472,87 +481,65 @@ export function AdminPanel({
                         <input
                           type="text"
                           className="input"
-                          placeholder="Notas clínicas o indicaciones para el paciente..."
+                          placeholder="Notas compartidas entre médico y secretarias..."
                           value={currentNote}
-                          maxLength={300}
-                          onChange={(e) =>
-                            setNotesDraft((prev) => ({ ...prev, [appt.id]: e.target.value }))
-                          }
+                          maxLength={400}
+                          onChange={(e) => setNotesDraft((prev) => ({ ...prev, [appt.id]: e.target.value }))}
                         />
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
                           disabled={isBusy}
-                          onClick={() => void handleSaveNotes(appt)}
+                          onClick={async () => {
+                            setBusyApptId(appt.id);
+                            try {
+                              await onUpdateAppointment(appt.id, { adminNotes: currentNote });
+                            } finally {
+                              setBusyApptId(null);
+                            }
+                          }}
                         >
-                          <Save size={14} />
-                          Guardar nota
+                          <Save size={14} /> Guardar nota
                         </button>
                       </div>
+                      {appt.notesUpdatedBy && (
+                        <span className="field-hint">
+                          Última edición: {appt.notesUpdatedBy}
+                          {appt.notesUpdatedAt ? ` · ${new Date(appt.notesUpdatedAt).toLocaleString('es-GT')}` : ''}
+                        </span>
+                      )}
                     </div>
 
                     <div className="appointment-actions">
                       <div className="admin-status-bar">
                         {waUrl && appt.status !== 'cancelada' && (
-                          <a
-                            href={waUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-whatsapp btn-sm"
-                          >
-                            <MessageCircle size={14} />
-                            WhatsApp
+                          <a href={waUrl} target="_blank" rel="noopener noreferrer" className="btn btn-whatsapp btn-sm">
+                            <MessageCircle size={14} /> WhatsApp
                           </a>
                         )}
                         {appt.status !== 'completada' && appt.status !== 'cancelada' && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={isBusy}
-                            onClick={() => onOpenRescheduleModal(appt)}
-                          >
-                            <RefreshCw size={14} />
-                            Reagendar
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenRescheduleModal(appt)}>
+                            <RefreshCw size={14} /> Reagendar
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => onRequestCalendarSync(appt)}
-                        >
-                          <CalendarCheck2 size={14} />
-                          {appt.googleCalendarEventId ? 'Actualizar GCal' : 'Enviar a GCal'}
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRequestCalendarSync(appt)}>
+                          <CalendarCheck2 size={14} /> {appt.googleCalendarEventId ? 'Actualizar GCal' : 'Enviar a GCal'}
                         </button>
                         {appt.status !== 'confirmada' && (
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
                             disabled={isBusy}
-                            onClick={() => void handleStatusChange(appt.id, 'confirmada')}
+                            onClick={async () => {
+                              setBusyApptId(appt.id);
+                              try {
+                                await onUpdateAppointment(appt.id, { status: 'confirmada' });
+                              } finally {
+                                setBusyApptId(null);
+                              }
+                            }}
                           >
-                            <CheckCircle2 size={14} />
-                            Confirmar
-                          </button>
-                        )}
-                        {appt.status !== 'en_consulta' && appt.status !== 'cancelada' && appt.status !== 'completada' && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={isBusy}
-                            onClick={() => void handleStatusChange(appt.id, 'en_consulta')}
-                          >
-                            En consulta
-                          </button>
-                        )}
-                        {appt.status !== 'completada' && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={isBusy}
-                            onClick={() => void handleStatusChange(appt.id, 'completada')}
-                          >
-                            Completar
+                            <CheckCircle2 size={14} /> Confirmar
                           </button>
                         )}
                         {appt.status !== 'cancelada' && (
@@ -560,10 +547,16 @@ export function AdminPanel({
                             type="button"
                             className="btn btn-danger-soft btn-sm"
                             disabled={isBusy}
-                            onClick={() => void handleStatusChange(appt.id, 'cancelada')}
+                            onClick={async () => {
+                              setBusyApptId(appt.id);
+                              try {
+                                await onUpdateAppointment(appt.id, { status: 'cancelada' });
+                              } finally {
+                                setBusyApptId(null);
+                              }
+                            }}
                           >
-                            <Ban size={14} />
-                            Cancelar
+                            <Ban size={14} /> Cancelar
                           </button>
                         )}
                       </div>
@@ -580,27 +573,20 @@ export function AdminPanel({
         <div className="card">
           <div className="batch-bar">
             <div className="field-group" style={{ minWidth: 200, flex: 1 }}>
-              <label htmlFor="block-specialty" className="field-label">
-                Especialidad
-              </label>
+              <label htmlFor="block-specialty" className="field-label">Médico / Especialidad</label>
               <select
                 id="block-specialty"
                 className="select"
                 value={activeBlockSpecialty?.id || ''}
                 onChange={(e) => setBlockSpecialtyId(e.target.value)}
               >
-                {specialties.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.doctorName})
-                  </option>
+                {visibleSpecialties.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} ({s.doctorName})</option>
                 ))}
               </select>
             </div>
-
             <div className="field-group" style={{ minWidth: 165 }}>
-              <label htmlFor="block-date" className="field-label">
-                Fecha
-              </label>
+              <label htmlFor="block-date" className="field-label">Fecha</label>
               <input
                 id="block-date"
                 type="date"
@@ -610,11 +596,8 @@ export function AdminPanel({
                 onChange={(e) => onSelectedDateChange(e.target.value)}
               />
             </div>
-
             <div className="field-group" style={{ minWidth: 200, flex: 1 }}>
-              <label htmlFor="block-label" className="field-label">
-                Etiqueta pública del bloqueo
-              </label>
+              <label htmlFor="block-label" className="field-label">Etiqueta pública del bloqueo</label>
               <input
                 id="block-label"
                 type="text"
@@ -622,49 +605,24 @@ export function AdminPanel({
                 value={blockLabel}
                 onChange={(e) => setBlockLabel(e.target.value)}
                 maxLength={80}
-                placeholder="Ej. Receso médico, Congreso, Agenda cerrada"
               />
             </div>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '0.75rem',
-              flexWrap: 'wrap',
-              marginBottom: '1rem',
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
             <div style={{ fontSize: '0.86rem', color: 'var(--text-secondary)' }}>
               <Calendar size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
               Haz clic en un bloque <strong>libre</strong> para bloquearlo o en uno <strong>bloqueado</strong> para liberarlo.
             </div>
             <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={batchBusy}
-                onClick={() => void handleBatchBlock('morning')}
-              >
+              <button type="button" className="btn btn-danger-soft btn-sm" onClick={onOpenCloseDay}>
+                <AlertTriangle size={14} /> Cerrar día por imprevisto
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={batchBusy} onClick={() => void handleBatchBlock('morning')}>
                 Bloquear mañana
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={batchBusy}
-                onClick={() => void handleBatchBlock('afternoon')}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" disabled={batchBusy} onClick={() => void handleBatchBlock('afternoon')}>
                 Bloquear tarde
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={batchBusy}
-                onClick={() => void handleBatchBlock('all')}
-              >
-                Bloquear libres del día
               </button>
             </div>
           </div>
@@ -676,7 +634,6 @@ export function AdminPanel({
               const entry = slotMap.get(slotId);
               const state = entry?.status || 'free';
               const isBusy = busySlotId === slotId;
-
               return (
                 <button
                   key={slotId}
@@ -687,23 +644,12 @@ export function AdminPanel({
                 >
                   <span className="slot-time">{time}</span>
                   <span className="slot-status-text">
-                    {isBusy ? (
-                      'Actualizando...'
-                    ) : state === 'free' ? (
-                      <>
-                        <Unlock size={13} />
-                        Libre · Bloquear
-                      </>
+                    {isBusy ? 'Actualizando...' : state === 'free' ? (
+                      <><Unlock size={13} /> Libre · Bloquear</>
                     ) : state === 'booked' ? (
-                      <>
-                        <Clock size={13} />
-                        Cita reservada
-                      </>
+                      <><Clock size={13} /> Cita reservada</>
                     ) : (
-                      <>
-                        <Lock size={13} />
-                        {entry?.blockLabel || 'Bloqueado'} · Liberar
-                      </>
+                      <><Lock size={13} /> {entry?.blockLabel || 'Bloqueado'} · Liberar</>
                     )}
                   </span>
                 </button>
@@ -713,175 +659,231 @@ export function AdminPanel({
         </div>
       )}
 
-      {subTab === 'equipo' && isAdmin && (
-        <div className="card">
-          <div className="section-label">
-            <UserPlus size={15} />
-            Autorizar secretaria / recepcionista
-          </div>
-          <p style={{ margin: '0 0 1rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            Los correos registrados aquí podrán ingresar con su cuenta de Google y operar la <strong>Agenda</strong> completa para agendar citas por llamada telefónica, aprobar solicitudes, mover citas con Drag &amp; Drop y enviar confirmaciones por WhatsApp o Google Calendar.
-          </p>
+      {subTab === 'equipo' && (
+        <TeamApprovalsPanel
+          profile={profile}
+          specialties={specialties}
+          staffMembers={staffMembers}
+          accessRequests={accessRequests}
+          clinicSettings={clinicSettings}
+          onSaveStaffDirect={onSaveStaffDirect}
+          onRemoveStaffDirect={onRemoveStaffDirect}
+          onSubmitRequest={onSubmitAccessRequest}
+          onDecideRequest={onDecideAccessRequest}
+        />
+      )}
 
-          <form onSubmit={handleAddStaffSubmit} className="batch-bar" style={{ marginBottom: '1.25rem' }}>
-            <div className="field-group" style={{ flex: 1, minWidth: 190 }}>
-              <label htmlFor="staff-name" className="field-label">
-                Nombre completo
-              </label>
-              <input
-                id="staff-name"
-                type="text"
-                className="input"
-                value={staffName}
-                onChange={(e) => setStaffName(e.target.value)}
-                placeholder="Ej. Ana Pérez (Recepción)"
-                maxLength={100}
-                required
-              />
-            </div>
-
-            <div className="field-group" style={{ flex: 1, minWidth: 220 }}>
-              <label htmlFor="staff-email" className="field-label">
-                Correo de Google autorizado
-              </label>
-              <input
-                id="staff-email"
-                type="email"
-                className="input"
-                value={staffEmail}
-                onChange={(e) => setStaffEmail(e.target.value)}
-                placeholder="recepcion@gmail.com"
-                maxLength={160}
-                required
-              />
-            </div>
-
-            <button id="add-staff-btn" type="submit" className="btn btn-primary" disabled={staffBusy}>
-              <UserPlus size={15} />
-              {staffBusy ? 'Agregando...' : 'Agregar a recepción'}
-            </button>
-          </form>
-
-          <div className="section-label">Integrantes autorizados ({staffMembers.length})</div>
-          {loadingStaff ? (
-            <div className="skeleton-grid">
-              <div className="skeleton-box" />
-              <div className="skeleton-box" />
-            </div>
-          ) : staffMembers.length === 0 ? (
-            <div className="empty-state" style={{ padding: '1.75rem 1rem' }}>
-              <h3>Aún no hay secretarias registradas</h3>
-              <p>Agrega el correo de Google de tu asistente o recepcionista arriba para darle acceso inmediato al calendario operativo.</p>
-            </div>
-          ) : (
+      {subTab === 'doctores' && (canManageClinic || isDoctor) && (
+        <div style={{ display: 'grid', gap: '1.25rem' }}>
+          <div className="card">
+            <div className="section-label">Horarios y correo de Google Calendar (aplican solo hacia adelante)</div>
             <div className="appointments-stack">
-              {staffMembers.map((member) => (
-                <div key={member.email} className="appointment-row" style={{ alignItems: 'center' }}>
-                  <div className="appointment-main">
-                    <div className="appointment-top">
-                      <span className="appointment-specialty">{member.name}</span>
-                      <span className="badge badge-confirmada">Recepción</span>
+              {visibleSpecialties.map((s) => {
+                const draft = specEdits[s.id] || {
+                  startHour: s.startHour,
+                  endHour: s.endHour,
+                  durationMinutes: s.durationMinutes,
+                  doctorEmail: s.doctorEmail || '',
+                };
+                return (
+                  <div key={s.id} className="appointment-row">
+                    <div className="appointment-main">
+                      <div className="appointment-top">
+                        <strong>{s.doctorName}</strong>
+                        <span className="badge badge-series">{s.name}</span>
+                      </div>
+                      <div className="form-row-2" style={{ marginTop: '0.45rem' }}>
+                        <div className="field-group">
+                          <label className="field-label">Correo del médico (para invitar a Google Calendar)</label>
+                          <input
+                            type="email"
+                            className="input"
+                            value={draft.doctorEmail}
+                            placeholder="doctor@gmail.com"
+                            onChange={(e) =>
+                              setSpecEdits((prev) => ({
+                                ...prev,
+                                [s.id]: { ...draft, doctorEmail: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                          <div className="field-group" style={{ flex: 1 }}>
+                            <label className="field-label">Inicio (h)</label>
+                            <input
+                              type="number"
+                              className="input"
+                              min={0}
+                              max={23}
+                              value={draft.startHour}
+                              onChange={(e) =>
+                                setSpecEdits((prev) => ({
+                                  ...prev,
+                                  [s.id]: { ...draft, startHour: Number(e.target.value) },
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="field-group" style={{ flex: 1 }}>
+                            <label className="field-label">Fin (h)</label>
+                            <input
+                              type="number"
+                              className="input"
+                              min={1}
+                              max={24}
+                              value={draft.endHour}
+                              onChange={(e) =>
+                                setSpecEdits((prev) => ({
+                                  ...prev,
+                                  [s.id]: { ...draft, endHour: Number(e.target.value) },
+                                }))
+                              }
+                            />
+                          </div>
+                          <div className="field-group" style={{ flex: 1 }}>
+                            <label className="field-label">Min</label>
+                            <input
+                              type="number"
+                              className="input"
+                              min={10}
+                              max={120}
+                              value={draft.durationMinutes}
+                              onChange={(e) =>
+                                setSpecEdits((prev) => ({
+                                  ...prev,
+                                  [s.id]: { ...draft, durationMinutes: Number(e.target.value) },
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div className="appointment-details">
-                      <span className="appointment-detail-item">
-                        <Mail size={14} />
-                        {member.email}
-                      </span>
+                    <div className="appointment-actions" style={{ justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => void onUpdateSpecialty(s.id, draft)}
+                      >
+                        <Save size={14} /> Guardar
+                      </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger-soft btn-sm"
-                    onClick={() => void onRemoveStaff(member.email)}
-                  >
-                    <Trash2 size={14} />
-                    Revocar acceso
+                );
+              })}
+            </div>
+          </div>
+
+          {canManageClinic && (
+            <div className="card">
+              <div className="section-label">Agregar nuevo doctor / especialidad</div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setCreatingSpec(true);
+                  try {
+                    await onCreateSpecialty({
+                      name: newSpecName.trim(),
+                      doctorName: newSpecDoctor.trim(),
+                      doctorEmail: newSpecEmail.trim().toLowerCase(),
+                      startHour: newSpecStart,
+                      endHour: newSpecEnd,
+                      durationMinutes: newSpecDuration,
+                    });
+                    setNewSpecName('');
+                    setNewSpecDoctor('');
+                    setNewSpecEmail('');
+                  } finally {
+                    setCreatingSpec(false);
+                  }
+                }}
+                style={{ display: 'grid', gap: '0.85rem' }}
+              >
+                <div className="form-row-2">
+                  <div className="field-group">
+                    <label className="field-label">Especialidad</label>
+                    <input className="input" value={newSpecName} onChange={(e) => setNewSpecName(e.target.value)} placeholder="Ej. Neurología" required />
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label">Nombre del doctor</label>
+                    <input className="input" value={newSpecDoctor} onChange={(e) => setNewSpecDoctor(e.target.value)} placeholder="Ej. Dr. Mario Pérez" required />
+                  </div>
+                </div>
+                <div className="form-row-2">
+                  <div className="field-group">
+                    <label className="field-label">Correo de Google del doctor (opcional)</label>
+                    <input className="input" type="email" value={newSpecEmail} onChange={(e) => setNewSpecEmail(e.target.value)} placeholder="doctor@gmail.com" />
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <div className="field-group" style={{ flex: 1 }}>
+                      <label className="field-label">Inicio</label>
+                      <input className="input" type="number" min={0} max={23} value={newSpecStart} onChange={(e) => setNewSpecStart(Number(e.target.value))} />
+                    </div>
+                    <div className="field-group" style={{ flex: 1 }}>
+                      <label className="field-label">Fin</label>
+                      <input className="input" type="number" min={1} max={24} value={newSpecEnd} onChange={(e) => setNewSpecEnd(Number(e.target.value))} />
+                    </div>
+                    <div className="field-group" style={{ flex: 1 }}>
+                      <label className="field-label">Min</label>
+                      <input className="input" type="number" min={10} max={120} value={newSpecDuration} onChange={(e) => setNewSpecDuration(Number(e.target.value))} />
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <button type="submit" className="btn btn-primary" disabled={creatingSpec}>
+                    {creatingSpec ? 'Creando...' : 'Agregar doctor al consultorio'}
                   </button>
                 </div>
-              ))}
+              </form>
             </div>
           )}
         </div>
       )}
 
-      {subTab === 'consultorio' && isAdmin && (
+      {subTab === 'consultorio' && canManageClinic && (
         <div className="card">
           <div className="section-label">
-            <Building2 size={15} />
-            Datos públicos del consultorio y WhatsApp de recepción
+            <Building2 size={15} /> Datos públicos del consultorio y WhatsApp de recepción
           </div>
-          <p style={{ margin: '0 0 1rem', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-            Esta información aparece en la vista pública para que los pacientes (incluyendo adultos mayores) puedan llamar por teléfono o solicitar un horario libre por WhatsApp, y se incluye automáticamente en los mensajes de confirmación.
-          </p>
-
-          <form onSubmit={handleSaveSettingsSubmit} style={{ display: 'grid', gap: '0.9rem', maxWidth: 640 }}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingSettings(true);
+              try {
+                await onSaveClinicSettings({
+                  clinicName: clinicName.trim() || 'Consultorio CitaMed',
+                  clinicPhone: clinicPhone.trim(),
+                  whatsappPhone: whatsappPhone.trim(),
+                  address: address.trim(),
+                });
+              } finally {
+                setSavingSettings(false);
+              }
+            }}
+            style={{ display: 'grid', gap: '0.9rem', maxWidth: 640 }}
+          >
             <div className="field-group">
-              <label htmlFor="clinic-name" className="field-label">
-                Nombre del consultorio
-              </label>
-              <input
-                id="clinic-name"
-                type="text"
-                className="input"
-                value={clinicName}
-                onChange={(e) => setClinicName(e.target.value)}
-                maxLength={100}
-                placeholder="Ej. Clínica Médica CitaMed"
-                required
-              />
+              <label htmlFor="clinic-name" className="field-label">Nombre del consultorio</label>
+              <input id="clinic-name" type="text" className="input" value={clinicName} onChange={(e) => setClinicName(e.target.value)} required />
             </div>
-
             <div className="form-row-2">
               <div className="field-group">
-                <label htmlFor="clinic-phone" className="field-label">
-                  Teléfono para llamadas
-                </label>
-                <input
-                  id="clinic-phone"
-                  type="tel"
-                  className="input"
-                  value={clinicPhone}
-                  onChange={(e) => setClinicPhone(e.target.value)}
-                  maxLength={30}
-                  placeholder="Ej. +502 2222-3333"
-                />
+                <label htmlFor="clinic-phone" className="field-label">Teléfono para llamadas</label>
+                <input id="clinic-phone" type="tel" className="input" value={clinicPhone} onChange={(e) => setClinicPhone(e.target.value)} placeholder="+502 2222-3333" />
               </div>
-
               <div className="field-group">
-                <label htmlFor="clinic-whatsapp" className="field-label">
-                  WhatsApp de recepción
-                </label>
-                <input
-                  id="clinic-whatsapp"
-                  type="tel"
-                  className="input"
-                  value={whatsappPhone}
-                  onChange={(e) => setWhatsappPhone(e.target.value)}
-                  maxLength={30}
-                  placeholder="Ej. +502 5555-1234"
-                />
+                <label htmlFor="clinic-whatsapp" className="field-label">WhatsApp de recepción</label>
+                <input id="clinic-whatsapp" type="tel" className="input" value={whatsappPhone} onChange={(e) => setWhatsappPhone(e.target.value)} placeholder="+502 5555-1234" />
               </div>
             </div>
-
             <div className="field-group">
-              <label htmlFor="clinic-address" className="field-label">
-                Dirección o referencia <span className="field-hint">(opcional)</span>
-              </label>
-              <input
-                id="clinic-address"
-                type="text"
-                className="input"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                maxLength={180}
-                placeholder="Ej. Edificio Médico Zona 10, Oficina 402"
-              />
+              <label htmlFor="clinic-address" className="field-label">Dirección (opcional)</label>
+              <input id="clinic-address" type="text" className="input" value={address} onChange={(e) => setAddress(e.target.value)} />
             </div>
-
             <div>
               <button id="save-clinic-settings-btn" type="submit" className="btn btn-primary" disabled={savingSettings}>
-                <Save size={15} />
-                {savingSettings ? 'Guardando...' : 'Guardar configuración'}
+                <Save size={15} /> {savingSettings ? 'Guardando...' : 'Guardar configuración'}
               </button>
             </div>
           </form>

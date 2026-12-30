@@ -1,13 +1,18 @@
 import { auth } from './firebase';
 import type {
+  AccessRequest,
+  AccessRequestType,
   Appointment,
   AppointmentStatus,
   BookingChannel,
   ClinicSettings,
+  PatientSuggestion,
   RecurrenceType,
   SlotConflict,
+  Specialty,
   StaffMember,
-  UserRole,
+  StaffRole,
+  UserProfile,
 } from './types';
 
 export class ApiConflictError extends Error {
@@ -46,22 +51,44 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-export async function fetchCurrentUserProfile(): Promise<{
-  uid: string;
-  email: string;
-  name: string;
-  isAdmin: boolean;
-  isStaff: boolean;
-  role: UserRole;
-}> {
+export async function fetchCurrentUserProfile(): Promise<UserProfile> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/me', { headers });
-  return parseResponse(res);
+  return parseResponse<UserProfile>(res);
 }
 
 export async function bootstrapSpecialties(): Promise<void> {
   const res = await fetch('/api/bootstrap', { method: 'POST' });
   await parseResponse<{ ok: boolean }>(res);
+}
+
+export async function createPublicAppointmentRequest(payload: {
+  specialtyId: string;
+  date: string;
+  time: string;
+  patientName: string;
+  patientPhone: string;
+  patientEmail?: string;
+  reason: string;
+  recurrence?: RecurrenceType;
+  occurrences?: number;
+}): Promise<{
+  request: {
+    id: string;
+    specialtyName: string;
+    doctorName: string;
+    date: string;
+    time: string;
+    status: string;
+    occurrenceTotal: number;
+  };
+}> {
+  const res = await fetch('/api/public/appointments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
 }
 
 export async function createAppointment(payload: {
@@ -73,7 +100,6 @@ export async function createAppointment(payload: {
   patientPhone: string;
   reason: string;
   adminNotes?: string;
-  onBehalfOf?: boolean;
   bookingChannel?: BookingChannel;
   recurrence?: RecurrenceType;
   occurrences?: number;
@@ -90,6 +116,13 @@ export async function createAppointment(payload: {
     body: JSON.stringify(payload),
   });
   return parseResponse(res);
+}
+
+export async function searchPatients(queryText: string): Promise<PatientSuggestion[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/admin/patients?q=${encodeURIComponent(queryText)}`, { headers });
+  const data = await parseResponse<{ patients: PatientSuggestion[] }>(res);
+  return data.patients;
 }
 
 export async function rescheduleAppointment(
@@ -127,19 +160,6 @@ export async function saveCalendarEventLink(
   await parseResponse<{ ok: boolean }>(res);
 }
 
-export async function cancelAppointment(
-  appointmentId: string,
-  scope: 'single' | 'series' = 'single'
-): Promise<{ appointment: Appointment; cancelledCount: number }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch(`/api/appointments/${encodeURIComponent(appointmentId)}/cancel`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ scope }),
-  });
-  return parseResponse(res);
-}
-
 export async function adminUpdateAppointment(
   appointmentId: string,
   payload: { status?: AppointmentStatus; adminNotes?: string }
@@ -152,6 +172,28 @@ export async function adminUpdateAppointment(
   });
   const data = await parseResponse<{ appointment: Appointment }>(res);
   return data.appointment;
+}
+
+export async function closeDayForEmergency(payload: {
+  specialtyId: string;
+  date: string;
+  range: 'all' | 'morning' | 'afternoon';
+  action: 'reschedule' | 'cancel';
+  blockLabel: string;
+}): Promise<{
+  ok: boolean;
+  blockedSlots: number;
+  action: 'reschedule' | 'cancel';
+  blockLabel: string;
+  affected: Appointment[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/close-day', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
 }
 
 export async function adminBlockSlots(payload: {
@@ -178,6 +220,45 @@ export async function adminUnblockSlot(slotId: string): Promise<void> {
   await parseResponse<{ ok: boolean }>(res);
 }
 
+export async function createSpecialty(payload: {
+  name: string;
+  doctorName: string;
+  doctorEmail?: string;
+  description?: string;
+  startHour: number;
+  endHour: number;
+  durationMinutes: number;
+}): Promise<Specialty> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/specialties', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ specialty: Specialty }>(res);
+  return data.specialty;
+}
+
+export async function updateSpecialty(
+  specialtyId: string,
+  payload: Partial<{
+    doctorName: string;
+    doctorEmail: string;
+    description: string;
+    startHour: number;
+    endHour: number;
+    durationMinutes: number;
+  }>
+): Promise<{ specialty: Specialty; warning: string | null }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/admin/specialties/${encodeURIComponent(specialtyId)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
 export async function listStaffMembers(): Promise<StaffMember[]> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/admin/staff', { headers });
@@ -185,9 +266,12 @@ export async function listStaffMembers(): Promise<StaffMember[]> {
   return data.staff;
 }
 
-export async function addStaffMember(payload: {
+export async function saveStaffMember(payload: {
   email: string;
   name: string;
+  role: StaffRole;
+  specialtyIds: string[];
+  canApproveClinicChanges?: boolean;
 }): Promise<StaffMember> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/admin/staff', {
@@ -199,13 +283,64 @@ export async function addStaffMember(payload: {
   return data.member;
 }
 
-export async function removeStaffMember(email: string): Promise<void> {
+export async function removeStaffMember(
+  email: string,
+  unlinkSpecialtyId?: string
+): Promise<{ removedCompletely: boolean }> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/admin/staff/${encodeURIComponent(email)}`, {
+  const qs = unlinkSpecialtyId ? `?specialtyId=${encodeURIComponent(unlinkSpecialtyId)}` : '';
+  const res = await fetch(`/api/admin/staff/${encodeURIComponent(email)}${qs}`, {
     method: 'DELETE',
     headers,
   });
-  await parseResponse<{ ok: boolean }>(res);
+  return parseResponse(res);
+}
+
+export async function listAccessRequests(): Promise<AccessRequest[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/team/requests', { headers });
+  const data = await parseResponse<{ requests: AccessRequest[] }>(res);
+  return data.requests;
+}
+
+export async function submitAccessRequest(payload: {
+  type: AccessRequestType;
+  targetEmail?: string;
+  targetName?: string;
+  targetRole?: StaffRole;
+  targetSpecialtyIds?: string[];
+  specialtyPayload?: {
+    name: string;
+    doctorName: string;
+    description?: string;
+    startHour: number;
+    endHour: number;
+    durationMinutes: number;
+  };
+  reason: string;
+}): Promise<AccessRequest> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/team/requests', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ request: AccessRequest }>(res);
+  return data.request;
+}
+
+export async function decideAccessRequest(
+  requestId: string,
+  decision: 'approve' | 'reject'
+): Promise<AccessRequest> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/team/requests/${encodeURIComponent(requestId)}/decision`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ decision }),
+  });
+  const data = await parseResponse<{ request: AccessRequest }>(res);
+  return data.request;
 }
 
 export async function updateClinicSettings(payload: {

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Ban,
   Calendar,
   CalendarCheck2,
-  CalendarPlus,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -21,9 +21,7 @@ import {
   Trash2,
   User as UserIcon,
   X,
-  XCircle,
 } from 'lucide-react';
-import { buildAddToCalendarTemplateUrl } from '../services/googleCalendar';
 import type { Appointment, AppointmentStatus, ClinicSettings, SlotAvailability, Specialty } from '../types';
 import {
   addDaysIso,
@@ -38,10 +36,8 @@ import {
 } from '../utils/schedule';
 import { buildPatientWhatsAppConfirmationUrl } from '../utils/whatsapp';
 
-export type CalendarUserMode = 'public' | 'patient' | 'staff';
-
 interface DragDropCalendarProps {
-  userMode: CalendarUserMode;
+  isStaff: boolean;
   clinicSettings: ClinicSettings;
   specialties: Specialty[];
   selectedDate: string;
@@ -60,7 +56,7 @@ interface DragDropCalendarProps {
   ) => Promise<void>;
   onQuickBookSlot: (target: { specialty: Specialty; date: string; time: string }) => void;
   onOpenRescheduleModal: (appointment: Appointment) => void;
-  onCancelAppointment: (appointmentId: string, scope: 'single' | 'series') => Promise<void>;
+  onOpenCloseDay?: () => void;
   onUpdateAppointment?: (
     appointmentId: string,
     payload: { status?: AppointmentStatus; adminNotes?: string }
@@ -70,7 +66,7 @@ interface DragDropCalendarProps {
 }
 
 export function DragDropCalendar({
-  userMode,
+  isStaff,
   clinicSettings,
   specialties,
   selectedDate,
@@ -86,12 +82,11 @@ export function DragDropCalendar({
   onDropReschedule,
   onQuickBookSlot,
   onOpenRescheduleModal,
-  onCancelAppointment,
+  onOpenCloseDay,
   onUpdateAppointment,
   onRequestCalendarSync,
   onRequestCalendarDelete,
 }: DragDropCalendarProps) {
-  const isStaff = userMode === 'staff';
   const [draggingAppt, setDraggingAppt] = useState<Appointment | null>(null);
   const draggingApptRef = useRef<Appointment | null>(null);
   const [pickingMoveAppt, setPickingMoveAppt] = useState<Appointment | null>(null);
@@ -126,8 +121,12 @@ export function DragDropCalendar({
         selectedSpecialty.durationMinutes
       );
     }
+    if (specialties.length === 1) {
+      const s = specialties[0];
+      return generateTimeSlots(s.startHour, s.endHour, s.durationMinutes);
+    }
     return generateTimeSlots(8, 17, 30);
-  }, [calendarMode, selectedSpecialty]);
+  }, [calendarMode, selectedSpecialty, specialties]);
 
   const detailAppt = useMemo(
     () => appointments.find((a) => a.id === detailApptId) || null,
@@ -137,7 +136,7 @@ export function DragDropCalendar({
   const activeMoveAppt = draggingAppt || pickingMoveAppt;
 
   function openDetail(appt: Appointment) {
-    if (pickingMoveAppt) return;
+    if (pickingMoveAppt || !isStaff) return;
     setDetailApptId(appt.id);
     setNotesDraft(appt.adminNotes || '');
   }
@@ -148,14 +147,12 @@ export function DragDropCalendar({
   }
 
   function canDragAppointment(appt: Appointment): boolean {
-    if (appt.status === 'completada' || appt.status === 'cancelada') return false;
-    if (!isStaff && appt.status === 'en_consulta') return false;
-    return true;
+    if (!isStaff) return false;
+    return appt.status !== 'completada' && appt.status !== 'cancelada';
   }
 
-  function canDropOnTarget(appt: Appointment | null, spec: Specialty, dateIso: string, slotId: string, isOccupied: boolean): boolean {
-    if (!appt || isOccupied || appt.slotId === slotId) return false;
-    if (!isStaff && spec.id !== appt.specialtyId) return false;
+  function canDropOnTarget(appt: Appointment | null, dateIso: string, slotId: string, isOccupied: boolean): boolean {
+    if (!appt || !isStaff || isOccupied || appt.slotId === slotId) return false;
     if (isPastDate(dateIso)) return false;
     return true;
   }
@@ -165,9 +162,7 @@ export function DragDropCalendar({
     target: { specialtyId: string; date: string; time: string }
   ) {
     const targetSlotId = buildSlotId(target.specialtyId, target.date, target.time);
-    if (targetSlotId === appt.slotId) return;
-    if (!isStaff && target.specialtyId !== appt.specialtyId) return;
-    if (isPastDate(target.date)) return;
+    if (targetSlotId === appt.slotId || isPastDate(target.date)) return;
     if (slotMap.has(targetSlotId) || activeAppointmentsBySlot.has(targetSlotId)) return;
 
     setMovingApptId(appt.id);
@@ -195,37 +190,26 @@ export function DragDropCalendar({
     setDraggingAppt(null);
     setPickingMoveAppt(null);
     if (!appt) return;
-
-    await executeMove(appt, {
-      specialtyId: target.specialty.id,
-      date: target.date,
-      time: target.time,
-    });
+    await executeMove(appt, { specialtyId: target.specialty.id, date: target.date, time: target.time });
   }
 
-  // Touch drag support via pointer events on the grip handle
   useEffect(() => {
     if (!touchGhost) return undefined;
-
     function handlePointerMove(e: PointerEvent) {
       setTouchGhost((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null));
       const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
       const cellEl = el?.closest('[data-cal-cell]') as HTMLElement | null;
-      const cellKey = cellEl?.getAttribute('data-cal-cell') || null;
-      setHoverCellKey(cellKey);
+      setHoverCellKey(cellEl?.getAttribute('data-cal-cell') || null);
     }
-
     function handlePointerUp(e: PointerEvent) {
       const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
       const cellEl = el?.closest('[data-cal-cell]') as HTMLElement | null;
       const cellKey = cellEl?.getAttribute('data-cal-cell') || null;
       const appt = draggingApptRef.current;
-
       setTouchGhost(null);
       setHoverCellKey(null);
       draggingApptRef.current = null;
       setDraggingAppt(null);
-
       if (appt && cellKey) {
         const [specialtyId, date, time] = cellKey.split('|');
         if (specialtyId && date && time) {
@@ -233,7 +217,6 @@ export function DragDropCalendar({
         }
       }
     }
-
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerUp);
@@ -247,9 +230,7 @@ export function DragDropCalendar({
   function renderCell(spec: Specialty, dateIso: string, time: string) {
     const cellKey = `${spec.id}|${dateIso}|${time}`;
     const slotId = buildSlotId(spec.id, dateIso, time);
-    const inHours = isSlotValidForSpecialty(spec, time);
-
-    if (!inHours) {
+    if (!isSlotValidForSpecialty(spec, time)) {
       return (
         <div key={cellKey} className="cal-cell cal-cell-closed">
           <span className="cal-closed-label">Fuera de horario</span>
@@ -257,13 +238,13 @@ export function DragDropCalendar({
       );
     }
 
-    const appt = activeAppointmentsBySlot.get(slotId);
+    const appt = isStaff ? activeAppointmentsBySlot.get(slotId) : undefined;
     const slotEntry = slotMap.get(slotId);
     const isBlocked = slotEntry?.status === 'blocked' && !appt;
     const isOccupied = Boolean(appt || slotEntry);
     const isPast = isPastDate(dateIso);
     const isDragTarget = hoverCellKey === cellKey;
-    const canDropHere = canDropOnTarget(activeMoveAppt, spec, dateIso, slotId, isOccupied);
+    const canDropHere = canDropOnTarget(activeMoveAppt, dateIso, slotId, isOccupied);
 
     return (
       <div
@@ -295,18 +276,14 @@ export function DragDropCalendar({
         }}
         onDrop={(e) => {
           e.preventDefault();
-          const droppedId = e.dataTransfer.getData('text/plain');
-          void handleCellDrop({ specialty: spec, date: dateIso, time }, droppedId);
+          void handleCellDrop({ specialty: spec, date: dateIso, time }, e.dataTransfer.getData('text/plain'));
         }}
       >
         {appt ? (
           <div
             draggable={canDragAppointment(appt) && movingApptId !== appt.id}
             onDragStart={(e) => {
-              if (!canDragAppointment(appt)) {
-                e.preventDefault();
-                return;
-              }
+              if (!canDragAppointment(appt)) return e.preventDefault();
               e.dataTransfer.effectAllowed = 'move';
               e.dataTransfer.setData('text/plain', appt.id);
               draggingApptRef.current = appt;
@@ -320,11 +297,8 @@ export function DragDropCalendar({
             }}
             onClick={() => openDetail(appt)}
             className={`cal-appt-card cal-appt-${appt.status} ${
-              draggingAppt?.id === appt.id || pickingMoveAppt?.id === appt.id
-                ? 'cal-appt-dragging'
-                : ''
-            }`}
-            title="Arrastra a otro horario para reagendar o haz clic para ver detalles"
+              appt.needsReschedule ? 'cal-appt-needs-reschedule' : ''
+            } ${draggingAppt?.id === appt.id || pickingMoveAppt?.id === appt.id ? 'cal-appt-dragging' : ''}`}
           >
             <div className="cal-appt-top">
               {canDragAppointment(appt) && (
@@ -336,32 +310,23 @@ export function DragDropCalendar({
                     e.stopPropagation();
                     draggingApptRef.current = appt;
                     setDraggingAppt(appt);
-                    setTouchGhost({
-                      x: e.clientX,
-                      y: e.clientY,
-                      label: `${isStaff ? appt.patientName : 'Tu cita'} (${appt.time})`,
-                    });
+                    setTouchGhost({ x: e.clientX, y: e.clientY, label: `${appt.patientName} (${appt.time})` });
                   }}
                 >
                   <GripVertical size={14} />
                 </span>
               )}
               <span className="cal-appt-name">
-                {movingApptId === appt.id
-                  ? 'Moviendo...'
-                  : isStaff
-                  ? appt.patientName
-                  : `Tu cita · ${appt.patientName}`}
+                {movingApptId === appt.id ? 'Moviendo...' : appt.patientName}
               </span>
               {appt.googleCalendarEventId && (
-                <CalendarCheck2 size={13} className="cal-sync-icon" aria-label="Sincronizado en Google Calendar" />
+                <CalendarCheck2 size={13} className="cal-sync-icon" aria-label="En Google Calendar" />
               )}
               {canDragAppointment(appt) && (
                 <button
                   type="button"
                   className="cal-move-icon-btn"
                   title="Mover a otro horario"
-                  aria-label={`Mover cita de ${appt.patientName}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     setPickingMoveAppt((prev) => (prev?.id === appt.id ? null : appt));
@@ -372,16 +337,13 @@ export function DragDropCalendar({
               )}
             </div>
             <div className="cal-appt-meta">
-              <span>{getStatusLabel(appt.status)}</span>
+              <span>{appt.needsReschedule ? 'Reprogramar' : getStatusLabel(appt.status)}</span>
               {appt.occurrenceTotal && appt.occurrenceTotal > 1 && (
                 <span className="cal-appt-repeat">
                   <Repeat size={10} /> {appt.occurrenceIndex}/{appt.occurrenceTotal}
                 </span>
               )}
             </div>
-            {appt.rescheduledFrom && (
-              <div className="cal-appt-moved">Movida de {appt.rescheduledFrom.split(' ')[1]}</div>
-            )}
           </div>
         ) : isBlocked ? (
           <div className="cal-blocked-pill">
@@ -406,11 +368,7 @@ export function DragDropCalendar({
                 if (!canDropHere) return;
                 const toMove = pickingMoveAppt;
                 setPickingMoveAppt(null);
-                void executeMove(toMove, {
-                  specialtyId: spec.id,
-                  date: dateIso,
-                  time,
-                });
+                void executeMove(toMove, { specialtyId: spec.id, date: dateIso, time });
               } else {
                 onQuickBookSlot({ specialty: spec, date: dateIso, time });
               }
@@ -422,7 +380,7 @@ export function DragDropCalendar({
               <span className="cal-drop-hint">Mover aquí ({time})</span>
             ) : (
               <span className="cal-plus-hint">
-                <Plus size={13} /> {isStaff ? 'Agendar' : 'Reservar'}
+                <Plus size={13} /> {isStaff ? 'Agendar' : 'Solicitar'}
               </span>
             )}
           </button>
@@ -463,11 +421,7 @@ export function DragDropCalendar({
             >
               <ChevronLeft size={16} />
             </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => onSelectedDateChange(getTodayIso())}
-            >
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSelectedDateChange(getTodayIso())}>
               Hoy
             </button>
             <button
@@ -492,7 +446,7 @@ export function DragDropCalendar({
         </div>
 
         <div className="cal-toolbar-right">
-          {calendarMode === 'week' && (
+          {calendarMode === 'week' && specialties.length > 1 && (
             <select
               id="cal-week-specialty"
               className="select"
@@ -507,20 +461,17 @@ export function DragDropCalendar({
               ))}
             </select>
           )}
-          <div className="legend tabular">
-            <span className="legend-item">
-              <span className="legend-dot free" />
-              Libre
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot booked" />
-              Ocupado
-            </span>
-            <span className="legend-item">
-              <span className="legend-dot blocked" />
-              Bloqueado
-            </span>
-          </div>
+          {isStaff && onOpenCloseDay && (
+            <button
+              id="open-close-day-btn"
+              type="button"
+              className="btn btn-danger-soft btn-sm"
+              onClick={onOpenCloseDay}
+            >
+              <AlertTriangle size={14} />
+              Cerrar día por imprevisto
+            </button>
+          )}
         </div>
       </div>
 
@@ -529,18 +480,11 @@ export function DragDropCalendar({
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <ArrowRightLeft size={16} />
             <span>
-              Moviendo cita de <strong>{activeMoveAppt.patientName}</strong> ({activeMoveAppt.time}) —{' '}
-              {pickingMoveAppt
-                ? 'haz clic en cualquier bloque libre resaltado para reubicarla.'
-                : 'suéltala sobre cualquier bloque libre para reagendarla al instante.'}
+              Moviendo cita de <strong>{activeMoveAppt.patientName}</strong> ({activeMoveAppt.time}) — haz clic o suelta en un bloque libre.
             </span>
           </div>
           {pickingMoveAppt && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setPickingMoveAppt(null)}
-            >
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setPickingMoveAppt(null)}>
               Cancelar movimiento
             </button>
           )}
@@ -551,15 +495,11 @@ export function DragDropCalendar({
           <span>
             {isStaff ? (
               <>
-                <strong>Agenda interactiva con Drag &amp; Drop:</strong> haz clic en un horario libre para agendar por teléfono, o <strong>arrastra cualquier cita</strong> (ej. <strong>11:00 → 09:00</strong> o <strong>12:00</strong>) y suéltala para reagendar al instante.
-              </>
-            ) : userMode === 'patient' ? (
-              <>
-                <strong>Agenda interactiva:</strong> haz clic en un horario libre para reservar una cita única o recurrente, y <strong>arrastra tus propias citas</strong> a otro horario libre si necesitas reagendar. Las citas de otros pacientes permanecen privadas.
+                <strong>Drag &amp; Drop activo:</strong> haz clic en un espacio libre para agendar por llamada/WhatsApp, o arrastra una cita para reagendar al instante.
               </>
             ) : (
               <>
-                <strong>Disponibilidad en tiempo real:</strong> haz clic en cualquier horario libre para reservar tu cita (iniciarás sesión con Google al confirmar). Cuando tengas citas activas podrás arrastrarlas aquí mismo para reagendar.
+                <strong>Disponibilidad en tiempo real:</strong> toca cualquier bloque libre para solicitar tu cita (sin crear cuenta) o pedirla por WhatsApp / llamada.
               </>
             )}
           </span>
@@ -577,9 +517,7 @@ export function DragDropCalendar({
           {calendarMode === 'day' ? (
             <div
               className={`cal-grid ${draggingAppt ? 'cal-grid-dragging' : ''}`}
-              style={{
-                gridTemplateColumns: `72px repeat(${Math.max(1, specialties.length)}, minmax(175px, 1fr))`,
-              }}
+              style={{ gridTemplateColumns: `72px repeat(${Math.max(1, specialties.length)}, minmax(175px, 1fr))` }}
             >
               <div className="cal-corner tabular">Hora</div>
               {specialties.map((spec) => (
@@ -588,7 +526,6 @@ export function DragDropCalendar({
                   <div className="cal-col-sub">{spec.doctorName}</div>
                 </div>
               ))}
-
               {allDayTimes.map((time) => (
                 <div key={time} className="cal-row-contents">
                   <div className="cal-time-cell tabular">{time}</div>
@@ -599,16 +536,11 @@ export function DragDropCalendar({
           ) : selectedSpecialty ? (
             <div
               className={`cal-grid ${draggingAppt ? 'cal-grid-dragging' : ''}`}
-              style={{
-                gridTemplateColumns: `72px repeat(${weekDays.length}, minmax(150px, 1fr))`,
-              }}
+              style={{ gridTemplateColumns: `72px repeat(${weekDays.length}, minmax(150px, 1fr))` }}
             >
               <div className="cal-corner tabular">Hora</div>
               {weekDays.map((day) => (
-                <div
-                  key={day.iso}
-                  className={`cal-col-header ${day.isToday ? 'cal-col-today' : ''}`}
-                >
+                <div key={day.iso} className={`cal-col-header ${day.isToday ? 'cal-col-today' : ''}`}>
                   <div className="cal-col-title" style={{ textTransform: 'capitalize' }}>
                     {day.weekdayShort} {day.dayNum}
                   </div>
@@ -617,7 +549,6 @@ export function DragDropCalendar({
                   </div>
                 </div>
               ))}
-
               {allDayTimes.map((time) => (
                 <div key={time} className="cal-row-contents">
                   <div className="cal-time-cell tabular">{time}</div>
@@ -630,40 +561,29 @@ export function DragDropCalendar({
       )}
 
       {touchGhost && (
-        <div
-          className="cal-touch-ghost"
-          style={{
-            left: `${touchGhost.x}px`,
-            top: `${touchGhost.y}px`,
-          }}
-        >
+        <div className="cal-touch-ghost" style={{ left: `${touchGhost.x}px`, top: `${touchGhost.y}px` }}>
           <GripVertical size={13} />
           <span>{touchGhost.label}</span>
         </div>
       )}
 
-      {detailAppt && (
+      {detailAppt && isStaff && onUpdateAppointment && (
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="cal-detail-title"
           onClick={(e) => {
             if (e.target === e.currentTarget && !savingDetail) setDetailApptId(null);
           }}
         >
-          <div className="modal" style={{ maxWidth: 530 }}>
+          <div className="modal" style={{ maxWidth: 540 }}>
             <div className="modal-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <h3 id="cal-detail-title">{detailAppt.patientName}</h3>
+                <h3>{detailAppt.patientName}</h3>
                 <span className={`badge badge-${detailAppt.status}`}>{getStatusLabel(detailAppt.status)}</span>
+                {detailAppt.needsReschedule && <span className="badge badge-reschedule">Por reprogramar</span>}
               </div>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setDetailApptId(null)}
-                aria-label="Cerrar detalle"
-              >
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDetailApptId(null)}>
                 <X size={18} />
               </button>
             </div>
@@ -680,31 +600,23 @@ export function DragDropCalendar({
                 {detailAppt.occurrenceTotal && detailAppt.occurrenceTotal > 1 && (
                   <div className="booking-summary-meta">
                     <Repeat size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
-                    Serie {getRecurrenceLabel(detailAppt.recurrence)} (sesión {detailAppt.occurrenceIndex} de {detailAppt.occurrenceTotal})
-                  </div>
-                )}
-                {detailAppt.rescheduledFrom && (
-                  <div className="booking-summary-meta">
-                    Reagendada desde: {detailAppt.rescheduledFrom}
+                    Serie {getRecurrenceLabel(detailAppt.recurrence)} ({detailAppt.occurrenceIndex}/{detailAppt.occurrenceTotal})
                   </div>
                 )}
               </div>
 
               <div className="appointment-details">
                 <span className="appointment-detail-item">
-                  <UserIcon size={14} />
-                  {detailAppt.patientName}
+                  <UserIcon size={14} /> {detailAppt.patientName}
                 </span>
                 {detailAppt.patientPhone && (
                   <span className="appointment-detail-item tabular">
-                    <Phone size={14} />
-                    {detailAppt.patientPhone}
+                    <Phone size={14} /> {detailAppt.patientPhone}
                   </span>
                 )}
                 {detailAppt.patientEmail ? (
                   <span className="appointment-detail-item">
-                    <Mail size={14} />
-                    {detailAppt.patientEmail}
+                    <Mail size={14} /> {detailAppt.patientEmail}
                   </span>
                 ) : (
                   <span className="field-hint">Sin correo (agendada por llamada/presencial)</span>
@@ -715,161 +627,110 @@ export function DragDropCalendar({
                 <strong>Motivo:</strong> {detailAppt.reason}
               </p>
 
-              {isStaff && onUpdateAppointment ? (
-                <>
-                  <div className="field-group">
-                    <label htmlFor="detail-notes" className="field-label">
-                      Notas clínicas o de recepción
-                    </label>
-                    <div className="admin-notes-box" style={{ marginTop: 0 }}>
-                      <input
-                        id="detail-notes"
-                        type="text"
-                        className="input"
-                        value={notesDraft}
-                        maxLength={300}
-                        onChange={(e) => setNotesDraft(e.target.value)}
-                        placeholder="Indicaciones o seguimiento..."
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={savingDetail}
-                        onClick={async () => {
-                          setSavingDetail(true);
-                          try {
-                            await onUpdateAppointment(detailAppt.id, { adminNotes: notesDraft });
-                          } finally {
-                            setSavingDetail(false);
-                          }
-                        }}
-                      >
-                        <Save size={14} />
-                        Guardar
-                      </button>
-                    </div>
-                  </div>
+              <div className="field-group">
+                <label htmlFor="detail-notes" className="field-label">
+                  Notas compartidas (médico y secretarias)
+                </label>
+                <div className="admin-notes-box" style={{ marginTop: 0 }}>
+                  <input
+                    id="detail-notes"
+                    type="text"
+                    className="input"
+                    value={notesDraft}
+                    maxLength={400}
+                    onChange={(e) => setNotesDraft(e.target.value)}
+                    placeholder="Seguimiento, indicaciones, observaciones..."
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={savingDetail}
+                    onClick={async () => {
+                      setSavingDetail(true);
+                      try {
+                        await onUpdateAppointment(detailAppt.id, { adminNotes: notesDraft });
+                      } finally {
+                        setSavingDetail(false);
+                      }
+                    }}
+                  >
+                    <Save size={14} /> Guardar
+                  </button>
+                </div>
+                {detailAppt.notesUpdatedBy && (
+                  <span className="field-hint">
+                    Última edición: {detailAppt.notesUpdatedBy}
+                    {detailAppt.notesUpdatedAt ? ` · ${new Date(detailAppt.notesUpdatedAt).toLocaleString('es-GT')}` : ''}
+                  </span>
+                )}
+              </div>
 
-                  <div className="field-group">
-                    <span className="field-label">Estado de la consulta</span>
-                    <div className="admin-status-bar">
-                      {(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada'] as AppointmentStatus[]).map(
-                        (st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            disabled={savingDetail || detailAppt.status === st}
-                            className={`btn btn-sm ${
-                              detailAppt.status === st
-                                ? 'btn-primary'
-                                : st === 'cancelada'
-                                ? 'btn-danger-soft'
-                                : 'btn-secondary'
-                            }`}
-                            onClick={async () => {
-                              setSavingDetail(true);
-                              try {
-                                await onUpdateAppointment(detailAppt.id, { status: st });
-                                if (st === 'cancelada') setDetailApptId(null);
-                              } finally {
-                                setSavingDetail(false);
-                              }
-                            }}
-                          >
-                            {st === 'confirmada' && <CheckCircle2 size={13} />}
-                            {st === 'cancelada' && <Ban size={13} />}
-                            {getStatusLabel(st)}
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
+              <div className="field-group">
+                <span className="field-label">Estado</span>
+                <div className="admin-status-bar">
+                  {(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada'] as AppointmentStatus[]).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      disabled={savingDetail || detailAppt.status === st}
+                      className={`btn btn-sm ${
+                        detailAppt.status === st ? 'btn-primary' : st === 'cancelada' ? 'btn-danger-soft' : 'btn-secondary'
+                      }`}
+                      onClick={async () => {
+                        setSavingDetail(true);
+                        try {
+                          await onUpdateAppointment(detailAppt.id, { status: st });
+                          if (st === 'cancelada') setDetailApptId(null);
+                        } finally {
+                          setSavingDetail(false);
+                        }
+                      }}
+                    >
+                      {st === 'confirmada' && <CheckCircle2 size={13} />}
+                      {st === 'cancelada' && <Ban size={13} />}
+                      {getStatusLabel(st)}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                  <div className="field-group">
-                    <span className="field-label">Confirmación y sincronización con el paciente</span>
-                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                      {buildPatientWhatsAppConfirmationUrl(detailAppt, clinicSettings) && (
-                        <a
-                          href={buildPatientWhatsAppConfirmationUrl(detailAppt, clinicSettings)!}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn btn-whatsapp btn-sm"
-                        >
-                          <MessageCircle size={14} />
-                          Enviar confirmación por WhatsApp
-                        </a>
-                      )}
-                      {onRequestCalendarSync && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => onRequestCalendarSync(detailAppt)}
-                        >
-                          <CalendarCheck2 size={14} />
-                          {detailAppt.googleCalendarEventId
-                            ? 'Actualizar en Google Calendar'
-                            : detailAppt.patientEmail
-                            ? 'Crear en Calendar e invitar'
-                            : 'Agendar en mi Google Calendar'}
-                        </button>
-                      )}
-                      {detailAppt.googleCalendarEventId && onRequestCalendarDelete && (
-                        <button
-                          type="button"
-                          className="btn btn-danger-soft btn-sm"
-                          onClick={() => onRequestCalendarDelete(detailAppt)}
-                        >
-                          <Trash2 size={14} />
-                          Quitar de Calendar
-                        </button>
-                      )}
-                      {!calendarConnected && onRequestCalendarSync && (
-                        <span className="field-hint">
-                          Al confirmar en Calendar te pedirá autorizar una vez.
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  {detailAppt.adminNotes && (
-                    <p className="appointment-notes" style={{ margin: 0 }}>
-                      <strong>Indicaciones del consultorio:</strong> {detailAppt.adminNotes}
-                    </p>
-                  )}
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div className="field-group">
+                <span className="field-label">Confirmación y Google Calendar</span>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  {buildPatientWhatsAppConfirmationUrl(
+                    detailAppt,
+                    clinicSettings,
+                    specialties.find((s) => s.id === detailAppt.specialtyId)?.durationMinutes || 30
+                  ) && (
                     <a
-                      href={buildAddToCalendarTemplateUrl(detailAppt)}
+                      href={buildPatientWhatsAppConfirmationUrl(
+                        detailAppt,
+                        clinicSettings,
+                        specialties.find((s) => s.id === detailAppt.specialtyId)?.durationMinutes || 30
+                      )!}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn btn-secondary btn-sm"
+                      className="btn btn-whatsapp btn-sm"
                     >
-                      <CalendarPlus size={14} />
-                      Agregar a Google Calendar
+                      <MessageCircle size={14} /> WhatsApp + enlace Calendar
                     </a>
-                    {(detailAppt.status === 'pendiente' || detailAppt.status === 'confirmada') && (
-                      <button
-                        type="button"
-                        className="btn btn-danger-soft btn-sm"
-                        disabled={savingDetail}
-                        onClick={async () => {
-                          setSavingDetail(true);
-                          try {
-                            await onCancelAppointment(detailAppt.id, 'single');
-                            setDetailApptId(null);
-                          } finally {
-                            setSavingDetail(false);
-                          }
-                        }}
-                      >
-                        <XCircle size={14} />
-                        Cancelar esta cita
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
+                  )}
+                  {onRequestCalendarSync && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRequestCalendarSync(detailAppt)}>
+                      <CalendarCheck2 size={14} />
+                      {detailAppt.googleCalendarEventId ? 'Actualizar en Calendar' : 'Enviar a Google Calendar'}
+                    </button>
+                  )}
+                  {detailAppt.googleCalendarEventId && onRequestCalendarDelete && (
+                    <button type="button" className="btn btn-danger-soft btn-sm" onClick={() => onRequestCalendarDelete(detailAppt)}>
+                      <Trash2 size={14} /> Quitar de Calendar
+                    </button>
+                  )}
+                  {!calendarConnected && onRequestCalendarSync && (
+                    <span className="field-hint">Al confirmar te pedirá autorizar Google Calendar una vez.</span>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="modal-footer">
@@ -883,8 +744,7 @@ export function DragDropCalendar({
                     onOpenRescheduleModal(target);
                   }}
                 >
-                  <RefreshCw size={15} />
-                  Reagendar fecha / hora
+                  <RefreshCw size={15} /> Reagendar
                 </button>
               )}
               <button type="button" className="btn btn-secondary" onClick={() => setDetailApptId(null)}>

@@ -1,46 +1,31 @@
-# AGENTS.md — CitaMed (Google Cloud Starter Tier)
+# AGENTS.md — CitaMed v3 (Google Cloud Starter Tier)
 
 ## Arquitectura y Entorno
 
 - **Proyecto Google Cloud**: `praxis-lane-ktpdm` (**No-cost Starter Tier**, sin cuenta de Cloud Billing).
-- **Región canónica**: `us-east1` (Cloud Run y Firestore Enterprise en la misma región).
-- **Base de datos**: Cloud Firestore Enterprise (`citamed-db`, `--free-tier-limited`).
-- **Autenticación**: Firebase Authentication (Google Sign-In). Administrador principal: `kevcordon5@gmail.com`. Personal de recepción/secretarias autorizado dinámicamente mediante la colección `staff/{email}`.
-- **Integración Google Calendar**: Google Calendar API (`calendar-json.googleapis.com`) mediante OAuth 2.0 en el navegador con Google Identity Services (`VITE_GOOGLE_CLIENT_ID` en `.env`, caché de token solo en memoria, permiso mínimo `calendar.events` y modal de confirmación obligatorio antes de crear/actualizar/eliminar eventos).
-- **Runtime**: Node.js 24 (`nodejs24`) en un único servicio Cloud Run (`citamed`) que sirve el frontend compilado (`dist/`) y la API REST (`/api/*`) escuchando en `0.0.0.0:${PORT:-8080}` en Cloud Run (`127.0.0.1:${PORT:-8080}` en local).
+- **Región canónica**: `us-east1` (Cloud Run y Firestore Enterprise `citamed-db`, `--free-tier-limited`).
+- **Runtime**: Node.js 24 (`nodejs24`) en un único servicio Cloud Run (`citamed`) sirviendo `dist/` y `/api/*` en `0.0.0.0:${PORT:-8080}` (`127.0.0.1` en local).
+- **Autenticación**: Firebase Auth (Google Sign-In) exclusivo para personal interno (**Médicos, Secretarias/Recepción, Admin Master**). **No existe pestaña `Mis citas`**: los pacientes reciben sus detalles y confirmaciones por **WhatsApp** (con enlace de 1 toque a Google Calendar) o **invitación de Google Calendar**.
+- **Google Calendar**: OAuth 2.0 en el navegador con Google Identity Services (`VITE_GOOGLE_CLIENT_ID` en `.env`, caché solo en memoria, scope mínimo `calendar.events`, soporte `RRULE` para series recurrentes y modal de confirmación obligatorio).
 
-## Reglas de Empaquetado `--no-build` (Starter Tier)
+## Modelo de Roles y Gobierno Autónomo
 
-- **No agregar `Dockerfile` ni ejecutar Cloud Build**.
-- `.gcloudignore` **debe mantener** `node_modules/` (dependencias de producción) y `dist/` (frontend compilado), excluyendo `.git/`, `.env*`, cachés y fuentes de desarrollo ancladas a la raíz (`/src/`, `*.map`, `*.d.ts`, `*.tsbuildinfo`) sin excluir subdirectorios `src/` dentro de `node_modules/`.
-- Si se actualiza `VITE_GOOGLE_CLIENT_ID` en `.env`, siempre volver a ejecutar `npm run build` antes de desplegar con `--no-build`.
-- Flujo de empaquetado antes de desplegar:
-  1. `bun install` (o `npm install`)
-  2. `npm run build` (compila `dist/` y valida tipos con `tsc --noEmit`)
-  3. Instalar solo dependencias de producción (`rm -rf node_modules && npm install --omit=dev --no-audit --no-fund`) para que `node_modules/` contenga solo `express` y `firebase-admin`.
-- Flags obligatorios de despliegue en Starter Tier:
-  `--source . --no-build --base-image=nodejs24 --run-upload --region=us-east1 --max=1 --no-cpu-boost --allow-unauthenticated --labels=managed-by=antigravity --quiet`
+1. **Admin Master (`kevcordon5@gmail.com`)**: respaldo técnico / arranque inicial (acceso total).
+2. **Médico Director (`role: 'medico'`, `canApproveClinicChanges: true`)**: aprueba nuevos doctores/especialidades y cambios globales sin depender del desarrollador.
+3. **Médico (`role: 'medico'`, `specialtyIds: [...]`)**: aislado estrictamente a sus `specialtyIds`; edita notas compartidas, bloquea/desbloquea sus horarios, cierra su día por imprevisto y aprueba/rechaza secretarias de su propia agenda.
+4. **Secretaria / Recepción (`role: 'recepcion'`, `specialtyIds: [...]`)**: aislada a sus médicos asignados (soporta múltiples secretarias por médico); agenda por llamada/WhatsApp/presencial con autocompletado (sin duplicar datos), edita notas compartidas y **propone** cambios críticos vía `/api/team/requests`.
+5. **Vista pública (sin login)**: directorio de doctores + disponibilidad sin PII (`Libre / Ocupado / Bloqueado`) y solicitud en línea (`POST /api/public/appointments` con rate-limit 5/hora/IP).
 
-## Modelo de Datos Firestore y Seguridad
+## Reglas de Empaquetado `--no-build`
 
-Esquema documentado en `firebase-blueprint.json` y reglas en `firestore.rules`:
+- Sin `Dockerfile` ni Cloud Build. `.gcloudignore` conserva `node_modules/` (producción) y `dist/`, anclando `/src/` a la raíz.
+- Flujo: `bun install` → `npm run build` → `rm -rf node_modules bun.lock && npm install --omit=dev --no-audit --no-fund` → `gcloud alpha run deploy citamed --source . --no-build --base-image=nodejs24 --run-upload --region=us-east1 --max=1 --no-cpu-boost --allow-unauthenticated --labels=managed-by=antigravity --quiet`.
 
-1. `specialties/{specialtyId}`:
-   - Catálogo público de especialidades médicas, médico titular y horario.
-   - Lectura pública; escritura restringida al administrador principal (`kevcordon5@gmail.com`).
-2. `staff/{email}`:
-   - Correos autorizados como recepción/secretarias (`role: 'recepcion'`, `active: true`), gestionados únicamente por `kevcordon5@gmail.com` vía `/api/admin/staff`.
-   - Lectura restringida al propio integrante o al administrador; escritura cliente deshabilitada (`allow create, update, delete: if false;`).
-3. `slotAvailability/{slotId}` (`{specialtyId}_{YYYY-MM-DD}_{HHMM}`):
-   - Estado público de bloques ocupados (`booked`) o bloqueados por administración (`blocked`) **sin ningún dato personal (PII)**.
-   - Lectura pública acotada por fecha o semana (`limit`); escritura cliente deshabilitada (`allow create, update, delete: if false;`), gestionada únicamente mediante transacciones atómicas en `server.js`.
-4. `appointments/{appointmentId}`:
-   - Reservas médicas privadas con soporte de reagendamiento atómico (`PATCH /api/appointments/:id/reschedule`), series recurrentes (`semanal`, `quincenal`, `mensual` con `seriesId`), citas agendadas por recepción en nombre del paciente y vínculo opcional a Google Calendar (`googleCalendarEventId`).
-   - Lectura estrictamente limitada al paciente propietario (`ownerId == request.auth.uid` o `patientEmail == request.auth.token.email.lower()` con `email_verified == true`), personal activo de recepción (`staff/{email}`), o administrador verificado (`kevcordon5@gmail.com`).
-   - Escritura cliente deshabilitada (`allow create, update, delete: if false;`); todas las altas, reagendamientos (incluyendo Drag & Drop), cancelaciones y cambios de estado pasan por `/api/*` con `adminAuth.verifyIdToken(...)` y transacciones Firestore.
+## Seguridad Firestore (`citamed-db`)
 
-## Reglas de Cuota Starter Tier
-
-- Todas las consultas de Firestore en cliente y servidor deben estar acotadas con `limit(...)` y filtrar por `date`, rango semanal, `patientEmail` u `ownerId`.
-- Desconectar `onSnapshot` al cerrar sesión o cambiar de vista; limpiar tokens GSI de memoria al cerrar sesión o ante `401`.
-- Nunca usar reglas abiertas en `appointments` o `staff`, ni ejecutar `gcloud services enable` en Starter Tier.
+- `clinicSettings/default`: lectura puntual pública (solo contacto/WhatsApp del consultorio, cero PII); escritura vía `/api/admin/settings`.
+- `specialties/{specialtyId}`: lectura pública; escritura vía Admin SDK (o `isAdmin()`).
+- `slotAvailability/{slotId}`: lectura pública acotada; escritura exclusiva en transacciones de `server.js`.
+- `staff/{email}`: lectura propia, médico sobre su equipo o admin; escritura exclusiva en `server.js`.
+- `accessRequests/{requestId}`: lectura para solicitante, médico afectado, director o admin; escritura exclusiva en `server.js`.
+- `appointments/{appointmentId}`: lectura **exclusivamente** para `isAdmin()` o personal activo cuya `specialtyIds` incluya `resource.data.specialtyId`; escritura exclusiva en `server.js`.

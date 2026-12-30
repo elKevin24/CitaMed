@@ -24,6 +24,23 @@ function computeEndTime(time: string, durationMinutes: number): string {
   return `${endH}:${endM}`;
 }
 
+function buildRRule(appointment: Appointment): string[] | undefined {
+  const total = appointment.occurrenceTotal || 1;
+  if (total <= 1 || !appointment.recurrence || appointment.recurrence === 'unica') {
+    return undefined;
+  }
+  if (appointment.recurrence === 'semanal') {
+    return [`RRULE:FREQ=WEEKLY;COUNT=${total}`];
+  }
+  if (appointment.recurrence === 'quincenal') {
+    return [`RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=${total}`];
+  }
+  if (appointment.recurrence === 'mensual') {
+    return [`RRULE:FREQ=MONTHLY;COUNT=${total}`];
+  }
+  return undefined;
+}
+
 function buildEventBody(
   appointment: Appointment,
   durationMinutes: number,
@@ -34,20 +51,21 @@ function buildEventBody(
   const uniqueEmails = new Set<string>();
   if (appointment.patientEmail) uniqueEmails.add(appointment.patientEmail.toLowerCase());
   for (const email of extraAttendeeEmails) {
-    if (email) uniqueEmails.add(email.toLowerCase());
+    if (email && email.includes('@')) uniqueEmails.add(email.toLowerCase());
   }
 
   const attendees = [...uniqueEmails].map((email) => ({ email }));
   const seriesText =
     appointment.occurrenceTotal && appointment.occurrenceTotal > 1
-      ? `\nSesión: ${appointment.occurrenceIndex}/${appointment.occurrenceTotal} (${appointment.recurrence})`
+      ? `\nSerie: ${appointment.occurrenceTotal} sesiones (${appointment.recurrence})`
       : '';
+  const recurrence = buildRRule(appointment);
 
   return {
     summary: `CitaMed · ${appointment.specialtyName} — ${appointment.patientName}`,
-    description: `Especialidad: ${appointment.specialtyName}\nMédico: ${appointment.doctorName}\nPaciente: ${appointment.patientName} (${appointment.patientEmail})${
+    description: `Especialidad: ${appointment.specialtyName}\nMédico: ${appointment.doctorName}\nPaciente: ${appointment.patientName}${
       appointment.patientPhone ? `\nTeléfono: ${appointment.patientPhone}` : ''
-    }\nMotivo: ${appointment.reason}${seriesText}${
+    }${appointment.patientEmail ? `\nCorreo: ${appointment.patientEmail}` : ''}\nMotivo: ${appointment.reason}${seriesText}${
       appointment.adminNotes ? `\nNotas: ${appointment.adminNotes}` : ''
     }`,
     start: {
@@ -58,7 +76,8 @@ function buildEventBody(
       dateTime: `${appointment.date}T${endTime}:00`,
       timeZone,
     },
-    attendees,
+    ...(recurrence ? { recurrence } : {}),
+    ...(attendees.length > 0 ? { attendees } : {}),
     reminders: {
       useDefault: true,
     },

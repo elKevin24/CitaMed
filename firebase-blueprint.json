@@ -2,82 +2,32 @@
   "entities": {
     "ClinicSettings": {
       "title": "Configuración Pública del Consultorio",
-      "description": "Información de contacto del consultorio (nombre, teléfono para llamadas, WhatsApp de recepción y dirección) visible en la vista pública.",
+      "description": "Información pública de contacto del consultorio (nombre, teléfono, WhatsApp de recepción y dirección).",
       "type": "object",
       "properties": {
-        "clinicName": {
-          "type": "string",
-          "description": "Nombre comercial del consultorio",
-          "maxLength": 100
-        },
-        "clinicPhone": {
-          "type": "string",
-          "description": "Teléfono principal para solicitudes por llamada",
-          "maxLength": 30
-        },
-        "whatsappPhone": {
-          "type": "string",
-          "description": "Número de WhatsApp de recepción con código de país (ej. +502 5555-1234)",
-          "maxLength": 30
-        },
-        "address": {
-          "type": "string",
-          "description": "Dirección física o referencia del consultorio",
-          "maxLength": 180
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "Marca temporal ISO de última actualización"
-        }
+        "clinicName": { "type": "string", "maxLength": 100 },
+        "clinicPhone": { "type": "string", "maxLength": 30 },
+        "whatsappPhone": { "type": "string", "maxLength": 30 },
+        "address": { "type": "string", "maxLength": 180 },
+        "updatedAt": { "type": "string" }
       },
       "required": ["clinicName", "clinicPhone", "whatsappPhone", "address", "updatedAt"]
     },
     "Specialty": {
-      "title": "Especialidad Médica",
-      "description": "Catálogo público de especialidades médicas, profesional asignado y horario de atención.",
+      "title": "Especialidad / Médico",
+      "description": "Catálogo público de doctores/especialidades y su horario de atención (sin datos de pacientes).",
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "description": "Identificador slug único de la especialidad",
-          "maxLength": 50,
-          "pattern": "^[a-z0-9-]+$"
-        },
-        "name": {
-          "type": "string",
-          "description": "Nombre visible de la especialidad médica",
-          "maxLength": 80
-        },
-        "doctorName": {
-          "type": "string",
-          "description": "Nombre del médico o especialista titular",
-          "maxLength": 80
-        },
-        "description": {
-          "type": "string",
-          "description": "Descripción breve del alcance de la consulta",
-          "maxLength": 240
-        },
-        "durationMinutes": {
-          "type": "number",
-          "description": "Duración estándar de cada bloque en minutos"
-        },
-        "startHour": {
-          "type": "number",
-          "description": "Hora de inicio de atención (formato 24h)"
-        },
-        "endHour": {
-          "type": "number",
-          "description": "Hora de cierre de atención (formato 24h)"
-        },
-        "active": {
-          "type": "boolean",
-          "description": "Indica si la especialidad acepta reservas"
-        },
-        "displayOrder": {
-          "type": "number",
-          "description": "Orden de visualización en la agenda pública"
-        }
+        "id": { "type": "string", "maxLength": 50, "pattern": "^[a-z0-9-]+$" },
+        "name": { "type": "string", "maxLength": 80 },
+        "doctorName": { "type": "string", "maxLength": 80 },
+        "doctorEmail": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 240 },
+        "durationMinutes": { "type": "number" },
+        "startHour": { "type": "number" },
+        "endHour": { "type": "number" },
+        "active": { "type": "boolean" },
+        "displayOrder": { "type": "number" }
       },
       "required": [
         "id",
@@ -92,206 +42,124 @@
       ]
     },
     "StaffMember": {
-      "title": "Personal de Recepción / Secretaria",
-      "description": "Correos autorizados por el administrador para operar el calendario de recepción, agendar por llamada y confirmar citas.",
+      "title": "Personal del Consultorio (Secretaria / Médico)",
+      "description": "Acceso por rol y especialidades asignadas (relación muchos-a-muchos entre secretarias y médicos).",
       "type": "object",
       "properties": {
-        "email": {
-          "type": "string",
-          "description": "Correo electrónico en minúsculas del asistente o secretaria",
-          "maxLength": 160
+        "email": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "pattern": "^(recepcion|medico)$" },
+        "specialtyIds": {
+          "type": "array",
+          "items": { "type": "string" }
         },
-        "name": {
-          "type": "string",
-          "description": "Nombre completo del integrante de recepción",
-          "maxLength": 100
-        },
-        "role": {
-          "type": "string",
-          "description": "Rol operativo en el consultorio",
-          "pattern": "^recepcion$"
-        },
-        "active": {
-          "type": "boolean",
-          "description": "Indica si el acceso está habilitado"
-        },
-        "addedBy": {
-          "type": "string",
-          "description": "Correo del administrador que registró al personal",
-          "maxLength": 160
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "Marca temporal ISO de registro"
-        }
+        "canApproveClinicChanges": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "addedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
       },
-      "required": ["email", "name", "role", "active", "addedBy", "createdAt"]
+      "required": [
+        "email",
+        "name",
+        "role",
+        "specialtyIds",
+        "canApproveClinicChanges",
+        "active",
+        "addedBy",
+        "createdAt"
+      ]
     },
-    "SlotAvailability": {
-      "title": "Disponibilidad de Bloque Horario",
-      "description": "Estado público de ocupación de un bloque horario (ocupado o bloqueado) sin datos personales de pacientes.",
+    "AccessRequest": {
+      "title": "Solicitud Crítica de Equipo",
+      "description": "Propuesta creada por una secretaria o médico para agregar/quitar secretarias o dar de alta un nuevo doctor/especialidad, pendiente de aprobación informada.",
       "type": "object",
       "properties": {
-        "specialtyId": {
+        "type": {
           "type": "string",
-          "description": "Slug de la especialidad",
-          "maxLength": 50,
-          "pattern": "^[a-z0-9-]+$"
-        },
-        "date": {
-          "type": "string",
-          "description": "Fecha en formato YYYY-MM-DD",
-          "maxLength": 10,
-          "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
-        },
-        "time": {
-          "type": "string",
-          "description": "Hora de inicio del bloque en formato HH:MM",
-          "maxLength": 5,
-          "pattern": "^[0-9]{2}:[0-9]{2}$"
+          "pattern": "^(add_staff|remove_staff|add_doctor|update_specialty)$"
         },
         "status": {
           "type": "string",
-          "description": "Estado del bloque: booked (ocupado) o blocked (bloqueado)",
-          "pattern": "^(booked|blocked)$"
+          "pattern": "^(pendiente|aprobada|rechazada)$"
         },
-        "blockLabel": {
-          "type": "string",
-          "description": "Etiqueta pública no confidencial para bloques cerrados por el consultorio",
-          "maxLength": 80
+        "requestedByEmail": { "type": "string", "maxLength": 160 },
+        "requestedByName": { "type": "string", "maxLength": 100 },
+        "requestedByRole": { "type": "string", "pattern": "^(recepcion|medico|admin)$" },
+        "targetEmail": { "type": "string", "maxLength": 160 },
+        "targetName": { "type": "string", "maxLength": 100 },
+        "targetRole": { "type": "string", "pattern": "^(recepcion|medico)$" },
+        "targetSpecialtyIds": {
+          "type": "array",
+          "items": { "type": "string" }
         },
-        "updatedAt": {
-          "type": "string",
-          "description": "Marca temporal ISO de última actualización"
-        }
+        "specialtyPayload": { "type": "object" },
+        "reason": { "type": "string", "maxLength": 300 },
+        "reviewedByEmail": { "type": "string", "maxLength": 160 },
+        "reviewedAt": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": [
+        "type",
+        "status",
+        "requestedByEmail",
+        "requestedByName",
+        "requestedByRole",
+        "targetSpecialtyIds",
+        "reason",
+        "createdAt"
+      ]
+    },
+    "SlotAvailability": {
+      "title": "Disponibilidad de Bloque Horario",
+      "description": "Bloques ocupados o bloqueados sin datos personales de pacientes.",
+      "type": "object",
+      "properties": {
+        "specialtyId": { "type": "string", "maxLength": 50, "pattern": "^[a-z0-9-]+$" },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "status": { "type": "string", "pattern": "^(booked|blocked)$" },
+        "blockLabel": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string" }
       },
       "required": ["specialtyId", "date", "time", "status", "updatedAt"]
     },
     "Appointment": {
       "title": "Cita Médica",
-      "description": "Reserva médica privada con soporte de solicitudes pendientes, agendado por llamada sin correo, reagendamiento, recurrencia y enlace a Google Calendar.",
+      "description": "Reserva médica privada con aislamiento por specialtyId, notas compartidas con autoría, cierre de día por imprevisto, recurrencia y enlace a Google Calendar.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "UID de Firebase Auth del paciente o prefijo recepcion:<uid> para citas registradas por recepción",
-          "maxLength": 128
-        },
-        "patientName": {
-          "type": "string",
-          "description": "Nombre completo del paciente",
-          "maxLength": 100
-        },
-        "patientEmail": {
-          "type": "string",
-          "description": "Correo electrónico del paciente en minúsculas (opcional en citas por llamada/presencial)",
-          "maxLength": 160
-        },
-        "patientPhone": {
-          "type": "string",
-          "description": "Teléfono de contacto del paciente",
-          "maxLength": 30
-        },
-        "specialtyId": {
-          "type": "string",
-          "description": "Slug de la especialidad reservada",
-          "maxLength": 50,
-          "pattern": "^[a-z0-9-]+$"
-        },
-        "specialtyName": {
-          "type": "string",
-          "description": "Nombre legible de la especialidad",
-          "maxLength": 80
-        },
-        "doctorName": {
-          "type": "string",
-          "description": "Nombre del médico asignado",
-          "maxLength": 80
-        },
-        "date": {
-          "type": "string",
-          "description": "Fecha de la cita (YYYY-MM-DD)",
-          "maxLength": 10,
-          "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$"
-        },
-        "time": {
-          "type": "string",
-          "description": "Hora de la cita (HH:MM)",
-          "maxLength": 5,
-          "pattern": "^[0-9]{2}:[0-9]{2}$"
-        },
-        "slotId": {
-          "type": "string",
-          "description": "Identificador determinista del bloque en slotAvailability",
-          "maxLength": 80,
-          "pattern": "^[a-z0-9-]+_20[0-9]{2}-[0-9]{2}-[0-9]{2}_[0-9]{4}$"
-        },
-        "reason": {
-          "type": "string",
-          "description": "Motivo breve de la consulta",
-          "maxLength": 300
-        },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 100 },
+        "patientEmail": { "type": "string", "maxLength": 160 },
+        "patientPhone": { "type": "string", "maxLength": 30 },
+        "specialtyId": { "type": "string", "maxLength": 50, "pattern": "^[a-z0-9-]+$" },
+        "specialtyName": { "type": "string", "maxLength": 80 },
+        "doctorName": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 10, "pattern": "^20[0-9]{2}-[0-9]{2}-[0-9]{2}$" },
+        "time": { "type": "string", "maxLength": 5, "pattern": "^[0-9]{2}:[0-9]{2}$" },
+        "slotId": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 300 },
         "status": {
           "type": "string",
-          "description": "Estado del flujo clínico de la cita",
           "pattern": "^(pendiente|confirmada|en_consulta|completada|cancelada)$"
         },
-        "adminNotes": {
-          "type": "string",
-          "description": "Notas internas o indicaciones clínicas",
-          "maxLength": 300
-        },
-        "bookedByRole": {
-          "type": "string",
-          "description": "Origen de la reserva: paciente o recepcion",
-          "pattern": "^(paciente|recepcion)$"
-        },
-        "bookingChannel": {
-          "type": "string",
-          "description": "Canal por el que se solicitó la cita: web, llamada, whatsapp o presencial",
-          "pattern": "^(web|llamada|whatsapp|presencial)$"
-        },
-        "bookedByEmail": {
-          "type": "string",
-          "description": "Correo de quien registró la cita",
-          "maxLength": 160
-        },
-        "recurrence": {
-          "type": "string",
-          "description": "Frecuencia de la cita: unica, semanal, quincenal o mensual",
-          "pattern": "^(unica|semanal|quincenal|mensual)$"
-        },
-        "seriesId": {
-          "type": "string",
-          "description": "Identificador compartido entre citas de una misma serie recurrente",
-          "maxLength": 64
-        },
-        "occurrenceIndex": {
-          "type": "number",
-          "description": "Número de sesión dentro de la serie (1..N)"
-        },
-        "occurrenceTotal": {
-          "type": "number",
-          "description": "Total de sesiones en la serie"
-        },
-        "rescheduledFrom": {
-          "type": "string",
-          "description": "Fecha y hora anterior si la cita fue reagendada",
-          "maxLength": 40
-        },
-        "googleCalendarEventId": {
-          "type": "string",
-          "description": "ID del evento sincronizado en Google Calendar",
-          "maxLength": 180
-        },
-        "createdAt": {
-          "type": "string",
-          "description": "Marca temporal ISO de creación"
-        },
-        "updatedAt": {
-          "type": "string",
-          "description": "Marca temporal ISO de última modificación"
-        }
+        "needsReschedule": { "type": "boolean" },
+        "closureReason": { "type": "string", "maxLength": 120 },
+        "adminNotes": { "type": "string", "maxLength": 400 },
+        "notesUpdatedBy": { "type": "string", "maxLength": 120 },
+        "notesUpdatedAt": { "type": "string" },
+        "bookedByRole": { "type": "string", "pattern": "^(paciente|recepcion|medico)$" },
+        "bookingChannel": { "type": "string", "pattern": "^(web|llamada|whatsapp|presencial)$" },
+        "bookedByEmail": { "type": "string", "maxLength": 160 },
+        "recurrence": { "type": "string", "pattern": "^(unica|semanal|quincenal|mensual)$" },
+        "seriesId": { "type": "string", "maxLength": 64 },
+        "occurrenceIndex": { "type": "number" },
+        "occurrenceTotal": { "type": "number" },
+        "rescheduledFrom": { "type": "string", "maxLength": 40 },
+        "googleCalendarEventId": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
       },
       "required": [
         "ownerId",
@@ -319,23 +187,27 @@
   "firestore": {
     "/clinicSettings/{settingId}": {
       "schema": "ClinicSettings",
-      "description": "Datos públicos de contacto del consultorio (solo lectura puntual del doc default; escritura exclusiva de administrador vía backend)."
+      "description": "Contacto público del consultorio (solo get del doc default)."
     },
     "/specialties/{specialtyId}": {
       "schema": "Specialty",
-      "description": "Catálogo público de especialidades médicas (lectura pública, escritura restringida a administrador/backend)."
+      "description": "Directorio público de doctores y especialidades (sin PII)."
     },
     "/staff/{email}": {
       "schema": "StaffMember",
-      "description": "Correos de secretarias/recepción autorizados por el administrador (lectura propia o administrador, escritura exclusiva del backend)."
+      "description": "Personal autorizado por rol ('recepcion' | 'medico') y especialidades asignadas."
+    },
+    "/accessRequests/{requestId}": {
+      "schema": "AccessRequest",
+      "description": "Solicitudes críticas de equipo sujetas a aprobación del médico titular o director."
     },
     "/slotAvailability/{slotId}": {
       "schema": "SlotAvailability",
-      "description": "Bloques ocupados o bloqueados sin PII (lectura pública, escritura exclusivamente transaccional desde el backend)."
+      "description": "Bloques ocupados/bloqueados sin PII."
     },
     "/appointments/{appointmentId}": {
       "schema": "Appointment",
-      "description": "Citas médicas privadas con datos del paciente (lectura para el paciente propietario, recepción autorizada o administrador; escritura exclusivamente transaccional desde el backend)."
+      "description": "Citas médicas privadas aisladas estrictamente por specialtyId."
     }
   }
 }
