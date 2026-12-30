@@ -29,3 +29,12 @@
 - `staff/{email}`: lectura propia, médico sobre su equipo o admin; escritura exclusiva en `server.js`.
 - `accessRequests/{requestId}`: lectura para solicitante, médico afectado, director o admin; escritura exclusiva en `server.js`.
 - `appointments/{appointmentId}`: lectura **exclusivamente** para `isAdmin()` o personal activo cuya `specialtyIds` incluya `resource.data.specialtyId`; escritura exclusiva en `server.js`.
+
+## Estándar Obligatorio de QA Antes de Entregar
+
+- **Ningún cambio está listo solo porque compila**: antes de reportar terminado o hacer push, revisar casos borde y modo fallo como un QA adversarial:
+  1. **Backend / transacciones**: validar entradas numéricas (`Number.isFinite`, sin `NaN`), correos (`EMAIL_RE`), fechas pasadas (`America/Guatemala`), rutas `/api/*` inexistentes (`404` JSON), decisiones estrictas, y que toda operación de lectura-y-escritura crítica corra dentro de `db.runTransaction(...)` sin condiciones de carrera ni sobreescrituras de roles/especialidades.
+  2. **Estados acoplados e invariantes**: verificar efectos colaterales entre módulos (ej. mover/cancelar citas de un día cerrado por emergencia NO debe reabrir el bloque; mover 1 sesión de una serie recurrente NO debe sobrescribir el evento maestro `RRULE` en Google Calendar).
+  3. **Frontend / resiliencia / móvil**: probar estados vacíos, carga y error (cuando Firestore o la API fallan), íconos coherentes con el tipo de alerta, `aria-label` en controles sin `<label>`, dependencias correctas en `useEffect`, y layout responsive (`1280×800` y `390×844` sin recortes ni íconos aplastados).
+  4. **Pruebas en vivo antes de cerrar**: ejecutar smoke tests HTTP (`curl`) contra `/api/health`, rutas protegidas (`401`), `/api/nonexistent` (`404` JSON) y validaciones clave (`400`), además de verificar la UI en navegador cuando sea accesible.
+
