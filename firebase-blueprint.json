@@ -32,11 +32,11 @@
         },
         "startHour": {
           "type": "number",
-          "description": "Hora de inicio de atención (formato 24h, ej. 8)"
+          "description": "Hora de inicio de atención (formato 24h)"
         },
         "endHour": {
           "type": "number",
-          "description": "Hora de cierre de atención (formato 24h, ej. 17)"
+          "description": "Hora de cierre de atención (formato 24h)"
         },
         "active": {
           "type": "boolean",
@@ -59,9 +59,45 @@
         "displayOrder"
       ]
     },
+    "StaffMember": {
+      "title": "Personal de Recepción / Secretaria",
+      "description": "Correos autorizados por el administrador para operar el calendario de recepción, agendar por teléfono y reagendar citas.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Correo electrónico en minúsculas del asistente o secretaria",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre completo del integrante de recepción",
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "description": "Rol operativo en el consultorio",
+          "pattern": "^recepcion$"
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Indica si el acceso está habilitado"
+        },
+        "addedBy": {
+          "type": "string",
+          "description": "Correo del administrador que registró al personal",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Marca temporal ISO de registro"
+        }
+      },
+      "required": ["email", "name", "role", "active", "addedBy", "createdAt"]
+    },
     "SlotAvailability": {
       "title": "Disponibilidad de Bloque Horario",
-      "description": "Estado público de ocupación de un bloque horario (ocupado por cita o bloqueado por administración) sin datos personales de pacientes.",
+      "description": "Estado público de ocupación de un bloque horario (ocupado o bloqueado) sin datos personales de pacientes.",
       "type": "object",
       "properties": {
         "specialtyId": {
@@ -84,12 +120,12 @@
         },
         "status": {
           "type": "string",
-          "description": "Estado del bloque: booked (ocupado) o blocked (bloqueado por el consultorio)",
+          "description": "Estado del bloque: booked (ocupado) o blocked (bloqueado)",
           "pattern": "^(booked|blocked)$"
         },
         "blockLabel": {
           "type": "string",
-          "description": "Etiqueta pública no confidencial para bloques cerrados por administración",
+          "description": "Etiqueta pública no confidencial para bloques cerrados por el consultorio",
           "maxLength": 80
         },
         "updatedAt": {
@@ -101,12 +137,12 @@
     },
     "Appointment": {
       "title": "Cita Médica",
-      "description": "Reserva médica privada vinculada al paciente autenticado (ownerId) y gestionada por el administrador del consultorio.",
+      "description": "Reserva médica privada con soporte de reagendamiento, recurrencia y enlace a evento de Google Calendar.",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "UID de Firebase Auth del paciente propietario de la cita",
+          "description": "UID de Firebase Auth del creador o paciente",
           "maxLength": 128
         },
         "patientName": {
@@ -116,7 +152,7 @@
         },
         "patientEmail": {
           "type": "string",
-          "description": "Correo electrónico verificado del paciente",
+          "description": "Correo electrónico del paciente en minúsculas",
           "maxLength": 160
         },
         "patientPhone": {
@@ -166,12 +202,50 @@
         "status": {
           "type": "string",
           "description": "Estado del flujo clínico de la cita",
-          "pattern": "^(pendiente|confirmada|completada|cancelada)$"
+          "pattern": "^(pendiente|confirmada|en_consulta|completada|cancelada)$"
         },
         "adminNotes": {
           "type": "string",
-          "description": "Notas internas de seguimiento del médico/administrador",
+          "description": "Notas internas o indicaciones clínicas",
           "maxLength": 300
+        },
+        "bookedByRole": {
+          "type": "string",
+          "description": "Origen de la reserva: paciente o recepcion",
+          "pattern": "^(paciente|recepcion)$"
+        },
+        "bookedByEmail": {
+          "type": "string",
+          "description": "Correo de quien registró la cita",
+          "maxLength": 160
+        },
+        "recurrence": {
+          "type": "string",
+          "description": "Frecuencia de la cita: unica, semanal, quincenal o mensual",
+          "pattern": "^(unica|semanal|quincenal|mensual)$"
+        },
+        "seriesId": {
+          "type": "string",
+          "description": "Identificador compartido entre citas de una misma serie recurrente",
+          "maxLength": 64
+        },
+        "occurrenceIndex": {
+          "type": "number",
+          "description": "Número de sesión dentro de la serie (1..N)"
+        },
+        "occurrenceTotal": {
+          "type": "number",
+          "description": "Total de sesiones en la serie"
+        },
+        "rescheduledFrom": {
+          "type": "string",
+          "description": "Fecha y hora anterior si la cita fue reagendada",
+          "maxLength": 40
+        },
+        "googleCalendarEventId": {
+          "type": "string",
+          "description": "ID del evento sincronizado en Google Calendar",
+          "maxLength": 180
         },
         "createdAt": {
           "type": "string",
@@ -194,6 +268,11 @@
         "slotId",
         "reason",
         "status",
+        "bookedByRole",
+        "recurrence",
+        "seriesId",
+        "occurrenceIndex",
+        "occurrenceTotal",
         "createdAt",
         "updatedAt"
       ]
@@ -204,13 +283,17 @@
       "schema": "Specialty",
       "description": "Catálogo público de especialidades médicas (lectura pública, escritura restringida a administrador/backend)."
     },
+    "/staff/{email}": {
+      "schema": "StaffMember",
+      "description": "Correos de secretarias/recepción autorizados por el administrador (lectura propia o administrador, escritura exclusiva del backend)."
+    },
     "/slotAvailability/{slotId}": {
       "schema": "SlotAvailability",
       "description": "Bloques ocupados o bloqueados sin PII (lectura pública, escritura exclusivamente transaccional desde el backend)."
     },
     "/appointments/{appointmentId}": {
       "schema": "Appointment",
-      "description": "Citas médicas privadas con datos del paciente (lectura solo para el paciente propietario o administrador; escritura exclusivamente transaccional desde el backend)."
+      "description": "Citas médicas privadas con datos del paciente (lectura para el paciente propietario, recepción autorizada o administrador; escritura exclusivamente transaccional desde el backend)."
     }
   }
 }

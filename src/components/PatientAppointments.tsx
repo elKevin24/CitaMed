@@ -1,8 +1,19 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Calendar, Clock, ExternalLink, LogIn, Stethoscope, XCircle } from 'lucide-react';
+import {
+  Calendar,
+  CalendarPlus,
+  Clock,
+  ExternalLink,
+  LogIn,
+  RefreshCw,
+  Repeat,
+  Stethoscope,
+  XCircle,
+} from 'lucide-react';
+import { buildAddToCalendarTemplateUrl } from '../services/googleCalendar';
 import type { Appointment } from '../types';
-import { formatLongDate } from '../utils/schedule';
+import { formatLongDate, getRecurrenceLabel, getStatusLabel } from '../utils/schedule';
 
 interface PatientAppointmentsProps {
   user: User | null;
@@ -12,7 +23,8 @@ interface PatientAppointmentsProps {
   showOpenInBrowser: boolean;
   standaloneUrl: string;
   onSignIn: () => Promise<User | null>;
-  onCancelAppointment: (appointmentId: string) => Promise<void>;
+  onCancelAppointment: (appointmentId: string, scope: 'single' | 'series') => Promise<void>;
+  onOpenReschedule: (appointment: Appointment) => void;
   onGoToSchedule: () => void;
 }
 
@@ -25,6 +37,7 @@ export function PatientAppointments({
   standaloneUrl,
   onSignIn,
   onCancelAppointment,
+  onOpenReschedule,
   onGoToSchedule,
 }: PatientAppointmentsProps) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
@@ -38,7 +51,7 @@ export function PatientAppointments({
         </div>
         <h3>Accede a tus citas médicas</h3>
         <p>
-          Inicia sesión con tu cuenta de Google para revisar tus próximas citas, consultar notas del médico o cancelar una reserva en segundos.
+          Inicia sesión con tu cuenta de Google para revisar tus próximas citas, reagendar un horario, consultar notas del médico o cancelar una reserva.
         </p>
         {authError && (
           <div className="alert alert-error" role="alert" style={{ maxWidth: 460, marginTop: '0.5rem' }}>
@@ -69,7 +82,7 @@ export function PatientAppointments({
   if (loading) {
     return (
       <div className="card">
-        <div className="section-label">Cargando tu historial clínico de citas...</div>
+        <div className="section-label">Cargando tu historial de citas...</div>
         <div className="skeleton-grid">
           <div className="skeleton-box" />
           <div className="skeleton-box" />
@@ -79,13 +92,15 @@ export function PatientAppointments({
     );
   }
 
-  const upcoming = appointments.filter((a) => a.status === 'pendiente' || a.status === 'confirmada');
+  const upcoming = appointments.filter(
+    (a) => a.status === 'pendiente' || a.status === 'confirmada' || a.status === 'en_consulta'
+  );
   const history = appointments.filter((a) => a.status === 'completada' || a.status === 'cancelada');
 
-  async function handleConfirmCancel(id: string) {
+  async function handleConfirmCancel(id: string, scope: 'single' | 'series') {
     setBusyId(id);
     try {
-      await onCancelAppointment(id);
+      await onCancelAppointment(id, scope);
       setConfirmingId(null);
     } finally {
       setBusyId(null);
@@ -99,7 +114,7 @@ export function PatientAppointments({
           <Stethoscope size={24} />
         </div>
         <h3>Aún no tienes citas registradas</h3>
-        <p>Explora los horarios disponibles por especialidad y reserva tu próxima consulta en línea.</p>
+        <p>Explora los horarios disponibles por especialidad y reserva tu próxima consulta única o recurrente.</p>
         <button type="button" className="btn btn-primary" onClick={onGoToSchedule} style={{ marginTop: '0.5rem' }}>
           Ver horarios disponibles
         </button>
@@ -108,7 +123,8 @@ export function PatientAppointments({
   }
 
   const renderCard = (appt: Appointment) => {
-    const canCancel = appt.status === 'pendiente' || appt.status === 'confirmada';
+    const canModify = appt.status === 'pendiente' || appt.status === 'confirmada';
+    const isRecurring = Boolean(appt.seriesId && (appt.occurrenceTotal || 1) > 1);
     const isConfirming = confirmingId === appt.id;
     const isBusy = busyId === appt.id;
 
@@ -117,7 +133,16 @@ export function PatientAppointments({
         <div className="appointment-main">
           <div className="appointment-top">
             <span className="appointment-specialty">{appt.specialtyName}</span>
-            <span className={`badge badge-${appt.status}`}>{appt.status}</span>
+            <span className={`badge badge-${appt.status}`}>{getStatusLabel(appt.status)}</span>
+            {isRecurring && (
+              <span className="badge badge-series">
+                <Repeat size={11} />
+                {getRecurrenceLabel(appt.recurrence)} · {appt.occurrenceIndex}/{appt.occurrenceTotal}
+              </span>
+            )}
+            {appt.rescheduledFrom && (
+              <span className="field-hint">Reagendada desde {appt.rescheduledFrom}</span>
+            )}
           </div>
           <div className="appointment-details tabular">
             <span className="appointment-detail-item">
@@ -144,19 +169,44 @@ export function PatientAppointments({
         </div>
 
         <div className="appointment-actions">
-          {canCancel && !isConfirming && (
-            <button
-              type="button"
-              className="btn btn-danger-soft btn-sm"
-              onClick={() => setConfirmingId(appt.id)}
-              disabled={isBusy}
-            >
-              <XCircle size={15} />
-              Cancelar cita
-            </button>
-          )}
-          {canCancel && isConfirming && (
-            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {canModify && (
+              <>
+                <a
+                  href={buildAddToCalendarTemplateUrl(appt)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <CalendarPlus size={14} />
+                  Google Calendar
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onOpenReschedule(appt)}
+                  disabled={isBusy}
+                >
+                  <RefreshCw size={14} />
+                  Reagendar
+                </button>
+              </>
+            )}
+            {canModify && !isConfirming && (
+              <button
+                type="button"
+                className="btn btn-danger-soft btn-sm"
+                onClick={() => setConfirmingId(appt.id)}
+                disabled={isBusy}
+              >
+                <XCircle size={14} />
+                Cancelar
+              </button>
+            )}
+          </div>
+
+          {canModify && isConfirming && (
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -168,11 +218,21 @@ export function PatientAppointments({
               <button
                 type="button"
                 className="btn btn-danger-soft btn-sm"
-                onClick={() => void handleConfirmCancel(appt.id)}
+                onClick={() => void handleConfirmCancel(appt.id, 'single')}
                 disabled={isBusy}
               >
-                {isBusy ? 'Cancelando...' : 'Confirmar cancelación'}
+                {isBusy ? 'Cancelando...' : 'Solo esta cita'}
               </button>
+              {isRecurring && (
+                <button
+                  type="button"
+                  className="btn btn-danger-soft btn-sm"
+                  onClick={() => void handleConfirmCancel(appt.id, 'series')}
+                  disabled={isBusy}
+                >
+                  Toda la serie futura
+                </button>
+              )}
             </div>
           )}
         </div>

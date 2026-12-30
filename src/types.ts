@@ -1,4 +1,8 @@
-export type AppointmentStatus = 'pendiente' | 'confirmada' | 'completada' | 'cancelada';
+export type AppointmentStatus = 'pendiente' | 'confirmada' | 'en_consulta' | 'completada' | 'cancelada';
+
+export type RecurrenceType = 'unica' | 'semanal' | 'quincenal' | 'mensual';
+
+export type UserRole = 'admin' | 'recepcion' | 'paciente';
 
 export interface Specialty {
   id: string;
@@ -10,6 +14,16 @@ export interface Specialty {
   endHour: number;
   active: boolean;
   displayOrder: number;
+}
+
+export interface StaffMember {
+  id: string;
+  email: string;
+  name: string;
+  role: 'recepcion';
+  active: boolean;
+  addedBy: string;
+  createdAt: string;
 }
 
 export interface SlotAvailability {
@@ -37,6 +51,20 @@ export interface Appointment {
   reason: string;
   status: AppointmentStatus;
   adminNotes?: string;
+  bookedByRole?: 'paciente' | 'recepcion';
+  bookedByEmail?: string;
+  recurrence?: RecurrenceType;
+  seriesId?: string;
+  occurrenceIndex?: number;
+  occurrenceTotal?: number;
+  rescheduledFrom?: string;
+  googleCalendarEventId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SlotConflict {
+  date: string;
+  time: string;
+  status: 'booked' | 'blocked';
 }

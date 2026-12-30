@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -24,17 +24,29 @@ import {
   Stethoscope,
 } from 'lucide-react';
 import {
+  addStaffMember,
   adminBlockSlots,
   adminUnblockSlot,
   adminUpdateAppointment,
   bootstrapSpecialties,
   cancelAppointment,
   createAppointment,
+  fetchCurrentUserProfile,
+  listStaffMembers,
+  removeStaffMember,
+  rescheduleAppointment,
+  saveCalendarEventLink,
 } from './api';
 import { AdminPanel } from './components/AdminPanel';
 import { BookingModal } from './components/BookingModal';
-import { PatientAppointments } from './components/PatientAppointments';
 import {
+  CalendarConfirmModal,
+  type PendingCalendarAction,
+} from './components/CalendarConfirmModal';
+import { PatientAppointments } from './components/PatientAppointments';
+import { RescheduleModal } from './components/RescheduleModal';
+import {
+  ADMIN_EMAIL,
   auth,
   db,
   googleProvider,
@@ -42,13 +54,34 @@ import {
   isAdminEmail,
   OperationType,
 } from './firebase';
-import type { Appointment, AppointmentStatus, SlotAvailability, Specialty } from './types';
 import {
+  clearAccessToken,
+  getAccessToken,
+  hasValidAccessToken,
+  initGoogleAuth,
+  revokeAccessToken,
+} from './services/googleAuth';
+import {
+  createGoogleCalendarEvent,
+  deleteGoogleCalendarEvent,
+  updateGoogleCalendarEvent,
+} from './services/googleCalendar';
+import type {
+  Appointment,
+  AppointmentStatus,
+  RecurrenceType,
+  SlotAvailability,
+  Specialty,
+  StaffMember,
+} from './types';
+import {
+  addDaysIso,
   buildSlotId,
   formatLongDate,
   generateTimeSlots,
   getTodayIso,
   getUpcomingDates,
+  getWeekStartIso,
   isPastDate,
 } from './utils/schedule';
 
@@ -69,11 +102,13 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
 
+  const [isStaffRole, setIsStaffRole] = useState(false);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
   const [loadingSpecialties, setLoadingSpecialties] = useState(true);
   const [selectedSpecialtyId, setSelectedSpecialtyId] = useState<string>('medicina-general');
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
 
+  const [calendarMode, setCalendarMode] = useState<'day' | 'week'>('day');
   const [dayAvailability, setDayAvailability] = useState<SlotAvailability[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(true);
 
@@ -81,14 +116,32 @@ export function App() {
   const [loadingPatientAppts, setLoadingPatientAppts] = useState(false);
 
   const [adminAppointments, setAdminAppointments] = useState<Appointment[]>([]);
+  const [calendarAppointments, setCalendarAppointments] = useState<Appointment[]>([]);
   const [loadingAdminAppts, setLoadingAdminAppts] = useState(false);
   const [adminDateFilter, setAdminDateFilter] = useState<string>('');
 
-  const [bookingSlot, setBookingSlot] = useState<{ specialty: Specialty; date: string; time: string } | null>(null);
+  const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
+  const [loadingStaff, setLoadingStaff] = useState(false);
+
+  const [bookingSlot, setBookingSlot] = useState<{
+    mode: 'patient' | 'reception';
+    specialty: Specialty;
+    date: string;
+    time: string;
+  } | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
+
+  const [calendarConnected, setCalendarConnected] = useState(false);
+  const [calendarAuthError, setCalendarAuthError] = useState<string | null>(null);
+  const [pendingCalendarAction, setPendingCalendarAction] = useState<PendingCalendarAction | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+  const [calendarModalError, setCalendarModalError] = useState<string | null>(null);
+
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const bootstrapCalledRef = useRef(false);
   const isAdmin = isAdminEmail(user?.email, user?.emailVerified);
+  const canOperateReception = isAdmin || isStaffRole;
   const upcomingDates = useMemo(() => getUpcomingDates(10), []);
   const standaloneUrl = useMemo(() => getStandaloneUrl(), []);
 
@@ -98,11 +151,11 @@ export function App() {
 
   useEffect(() => {
     if (!toast) return undefined;
-    const timer = window.setTimeout(() => setToast(null), 5000);
+    const timer = window.setTimeout(() => setToast(null), 5500);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Normalize 127.0.0.1 to localhost for Firebase Auth compatibility
+  // Normalize 127.0.0.1 to localhost for Firebase Auth & GSI compatibility
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.hostname === '127.0.0.1') {
@@ -112,19 +165,34 @@ export function App() {
     if (window.self !== window.top) {
       setShowOpenInBrowser(true);
     }
+    initGoogleAuth();
   }, []);
 
-  // Track Firebase Authentication state
+  // Track Firebase Authentication state & resolve reception/staff role
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
       setAuthError(null);
       if (!nextUser) {
+        clearAccessToken();
+        setCalendarConnected(false);
+        setIsStaffRole(false);
         setPatientAppointments([]);
         setAdminAppointments([]);
+        setCalendarAppointments([]);
+        setStaffMembers([]);
         setActiveTab((prev) => (prev === 'admin' ? 'agenda' : prev));
+        return;
       }
+
+      void fetchCurrentUserProfile()
+        .then((profile) => {
+          setIsStaffRole(profile.isStaff);
+        })
+        .catch(() => {
+          setIsStaffRole(false);
+        });
     });
     return () => unsub();
   }, []);
@@ -161,14 +229,22 @@ export function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe to public non-PII slot availability ONLY for selectedDate (bounded limit 100)
+  // Subscribe to public non-PII slot availability (single day on agenda/day view, or 6-day week range in week view)
   useEffect(() => {
     setLoadingSlots(true);
-    const q = query(
-      collection(db, 'slotAvailability'),
-      where('date', '==', selectedDate),
-      limit(100)
-    );
+    const inWeekView = activeTab === 'admin' && canOperateReception && calendarMode === 'week';
+    const weekStart = getWeekStartIso(selectedDate);
+    const weekEnd = addDaysIso(weekStart, 5);
+
+    const q = inWeekView
+      ? query(
+          collection(db, 'slotAvailability'),
+          where('date', '>=', weekStart),
+          where('date', '<=', weekEnd),
+          limit(240)
+        )
+      : query(collection(db, 'slotAvailability'), where('date', '==', selectedDate), limit(100));
+
     const unsub = onSnapshot(
       q,
       (snap) => {
@@ -185,7 +261,7 @@ export function App() {
       }
     );
     return () => unsub();
-  }, [selectedDate]);
+  }, [selectedDate, activeTab, canOperateReception, calendarMode]);
 
   // Subscribe to patient's own appointments ONLY when authenticated
   useEffect(() => {
@@ -196,11 +272,12 @@ export function App() {
     }
 
     setLoadingPatientAppts(true);
-    const q = query(
-      collection(db, 'appointments'),
-      where('ownerId', '==', user.uid),
-      limit(50)
-    );
+    const userEmail = user.email?.toLowerCase();
+    const q =
+      userEmail && user.emailVerified
+        ? query(collection(db, 'appointments'), where('patientEmail', '==', userEmail), limit(50))
+        : query(collection(db, 'appointments'), where('ownerId', '==', user.uid), limit(50));
+
     const unsub: Unsubscribe = onSnapshot(
       q,
       (snap) => {
@@ -218,9 +295,9 @@ export function App() {
     return () => unsub();
   }, [user]);
 
-  // Subscribe to full clinic agenda ONLY when admin is signed in and viewing Admin panel
+  // Subscribe to reception/admin list appointments ONLY when staff/admin is on admin tab
   useEffect(() => {
-    if (!user || !isAdmin || activeTab !== 'admin') {
+    if (!user || !canOperateReception || activeTab !== 'admin') {
       return undefined;
     }
 
@@ -244,7 +321,41 @@ export function App() {
       }
     );
     return () => unsub();
-  }, [user, isAdmin, activeTab, adminDateFilter]);
+  }, [user, canOperateReception, activeTab, adminDateFilter]);
+
+  // Subscribe to Drag & Drop Calendar appointments for active day or week range (bounded limit)
+  useEffect(() => {
+    if (!user || !canOperateReception || activeTab !== 'admin') {
+      return undefined;
+    }
+    const weekStart = getWeekStartIso(selectedDate);
+    const weekEnd = addDaysIso(weekStart, 5);
+
+    const q =
+      calendarMode === 'week'
+        ? query(
+            collection(db, 'appointments'),
+            where('date', '>=', weekStart),
+            where('date', '<=', weekEnd),
+            limit(180)
+          )
+        : query(collection(db, 'appointments'), where('date', '==', selectedDate), limit(100));
+
+    const unsub: Unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const items: Appointment[] = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Appointment, 'id'>),
+        }));
+        setCalendarAppointments(items);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'appointments');
+      }
+    );
+    return () => unsub();
+  }, [user, canOperateReception, activeTab, selectedDate, calendarMode]);
 
   const selectedSpecialty = useMemo(
     () => specialties.find((s) => s.id === selectedSpecialtyId) || specialties[0] || null,
@@ -305,7 +416,7 @@ export function App() {
         setShowOpenInBrowser(true);
         setAuthError(
           code === 'auth/unauthorized-domain'
-            ? 'Este dominio aún se está propagando en la autorización de inicio de sesión. Espera unos segundos y recarga, o ábrelo en el navegador.'
+            ? 'Este dominio aún se está propagando en la autorización de inicio de sesión. Espera unos segundos y recarga.'
             : 'La ventana de Google Sign-In fue bloqueada o cerrada. Intenta de nuevo o abre la aplicación en una pestaña del navegador.'
         );
       } else {
@@ -316,34 +427,214 @@ export function App() {
   }
 
   async function handleSignOut() {
+    clearAccessToken();
+    setCalendarConnected(false);
     await signOut(auth);
     showToast('success', 'Sesión cerrada correctamente.');
   }
 
+  async function handleConnectGoogleCalendar() {
+    setCalendarAuthError(null);
+    try {
+      initGoogleAuth();
+      await getAccessToken({ interactive: true, prompt: 'consent' });
+      setCalendarConnected(hasValidAccessToken());
+      showToast('success', 'Google Calendar conectado correctamente.');
+    } catch (err) {
+      setCalendarConnected(false);
+      setCalendarAuthError(
+        err instanceof Error ? err.message : 'No fue posible autorizar Google Calendar.'
+      );
+    }
+  }
+
+  function handleDisconnectGoogleCalendar() {
+    revokeAccessToken();
+    setCalendarConnected(false);
+    showToast('success', 'Google Calendar desconectado de esta sesión.');
+  }
+
+  function getDurationForAppointment(appt: Appointment): number {
+    const spec = specialties.find((s) => s.id === appt.specialtyId);
+    return spec?.durationMinutes || 30;
+  }
+
+  function getAttendeesForAppointment(appt: Appointment): string[] {
+    const set = new Set<string>();
+    if (appt.patientEmail) set.add(appt.patientEmail.toLowerCase());
+    if (user?.email) set.add(user.email.toLowerCase());
+    set.add(ADMIN_EMAIL);
+    return [...set];
+  }
+
+  function queueCalendarSyncAction(appt: Appointment) {
+    const duration = getDurationForAppointment(appt);
+    const attendees = getAttendeesForAppointment(appt);
+    const isUpdate = Boolean(appt.googleCalendarEventId);
+
+    setCalendarModalError(null);
+    setPendingCalendarAction({
+      kind: isUpdate ? 'update' : 'create',
+      title: `CitaMed · ${appt.specialtyName} — ${appt.patientName}`,
+      actionLabel: isUpdate
+        ? 'Actualizar horario del evento en Google Calendar y notificar a los involucrados'
+        : 'Crear evento en Google Calendar y enviar invitación a los involucrados',
+      dateTimeSummary: `${formatLongDate(appt.date)} · ${appt.time} (${duration} min)`,
+      attendees,
+      affectedCount: 1,
+      onExecute: async () => {
+        if (isUpdate && appt.googleCalendarEventId) {
+          await updateGoogleCalendarEvent(appt.googleCalendarEventId, appt, duration, attendees);
+          setCalendarConnected(hasValidAccessToken());
+          showToast('success', 'Google Calendar actualizado y asistentes notificados.');
+        } else {
+          const created = await createGoogleCalendarEvent(appt, duration, attendees);
+          await saveCalendarEventLink(appt.id, created.id, false);
+          setCalendarConnected(hasValidAccessToken());
+          showToast('success', 'Evento creado en Google Calendar e invitación enviada al paciente.');
+        }
+      },
+    });
+  }
+
+  function queueCalendarDeleteAction(appt: Appointment) {
+    if (!appt.googleCalendarEventId) return;
+    const attendees = getAttendeesForAppointment(appt);
+    const eventId = appt.googleCalendarEventId;
+
+    setCalendarModalError(null);
+    setPendingCalendarAction({
+      kind: 'delete',
+      title: `CitaMed · ${appt.specialtyName} — ${appt.patientName}`,
+      actionLabel: 'Eliminar evento de Google Calendar y notificar cancelación',
+      dateTimeSummary: `${formatLongDate(appt.date)} · ${appt.time}`,
+      attendees,
+      affectedCount: 1,
+      onExecute: async () => {
+        await deleteGoogleCalendarEvent(eventId);
+        await saveCalendarEventLink(appt.id, '', false);
+        setCalendarConnected(hasValidAccessToken());
+        showToast('success', 'Evento eliminado de Google Calendar.');
+      },
+    });
+  }
+
+  async function handleConfirmPendingCalendarAction() {
+    if (!pendingCalendarAction) return;
+    setCalendarBusy(true);
+    setCalendarModalError(null);
+    try {
+      await pendingCalendarAction.onExecute();
+      setPendingCalendarAction(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al sincronizar con Google Calendar.';
+      if (msg.includes('401')) {
+        setCalendarConnected(false);
+      }
+      setCalendarModalError(msg);
+    } finally {
+      setCalendarBusy(false);
+    }
+  }
+
   async function handleConfirmBooking(payload: {
     patientName: string;
+    patientEmail?: string;
     patientPhone: string;
     reason: string;
+    adminNotes?: string;
+    onBehalfOf: boolean;
+    recurrence: RecurrenceType;
+    occurrences: number;
+    skipConflicts: boolean;
   }) {
     if (!bookingSlot) return;
-    await createAppointment({
+    const result = await createAppointment({
       specialtyId: bookingSlot.specialty.id,
       date: bookingSlot.date,
       time: bookingSlot.time,
       patientName: payload.patientName,
+      patientEmail: payload.patientEmail,
       patientPhone: payload.patientPhone,
       reason: payload.reason,
+      adminNotes: payload.adminNotes,
+      onBehalfOf: payload.onBehalfOf,
+      recurrence: payload.recurrence,
+      occurrences: payload.occurrences,
+      skipConflicts: payload.skipConflicts,
     });
-    const bookedInfo = `${bookingSlot.specialty.name} el ${bookingSlot.date} a las ${bookingSlot.time}`;
+    const count = result.appointments.length;
+    const mode = bookingSlot.mode;
     setBookingSlot(null);
-    showToast('success', `Cita reservada: ${bookedInfo}.`);
-    setActiveTab('mis-citas');
+
+    showToast(
+      'success',
+      count === 1
+        ? `Cita reservada: ${result.appointment.specialtyName} el ${result.appointment.date} a las ${result.appointment.time}.`
+        : `Serie creada: ${count} citas agendadas (${result.appointment.specialtyName} a las ${result.appointment.time}).`
+    );
+
+    if (mode === 'patient') {
+      setActiveTab('mis-citas');
+    } else if (calendarConnected && result.appointment) {
+      queueCalendarSyncAction(result.appointment);
+    }
   }
 
-  async function handleCancelAppointment(appointmentId: string) {
+  async function handleRescheduleConfirm(payload: {
+    date: string;
+    time: string;
+    specialtyId: string;
+    scope: 'single' | 'series';
+  }) {
+    if (!rescheduleTarget) return;
+    const result = await rescheduleAppointment(rescheduleTarget.id, payload);
+    const updated = result.appointment;
+    setRescheduleTarget(null);
+    showToast(
+      'success',
+      result.appointments.length > 1
+        ? `Se reagendaron ${result.appointments.length} citas de la serie al horario ${updated.time}.`
+        : `Cita reagendada a ${updated.date} · ${updated.time}.`
+    );
+    if (canOperateReception && updated.googleCalendarEventId) {
+      queueCalendarSyncAction(updated);
+    }
+  }
+
+  async function handleDropReschedule(
+    appt: Appointment,
+    target: { date: string; time: string; specialtyId: string }
+  ) {
     try {
-      await cancelAppointment(appointmentId);
-      showToast('success', 'Tu cita fue cancelada y el horario quedó libre nuevamente.');
+      const result = await rescheduleAppointment(appt.id, {
+        date: target.date,
+        time: target.time,
+        specialtyId: target.specialtyId,
+        scope: 'single',
+      });
+      const updated = result.appointment;
+      showToast(
+        'success',
+        `Cita de ${updated.patientName} movida de ${appt.time} → ${updated.time} (${updated.date}).`
+      );
+      if (updated.googleCalendarEventId) {
+        queueCalendarSyncAction(updated);
+      }
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo mover la cita.');
+    }
+  }
+
+  async function handleCancelAppointment(appointmentId: string, scope: 'single' | 'series') {
+    try {
+      const res = await cancelAppointment(appointmentId, scope);
+      showToast(
+        'success',
+        res.cancelledCount > 1
+          ? `Se cancelaron ${res.cancelledCount} citas de la serie y se liberaron los horarios.`
+          : 'Tu cita fue cancelada y el horario quedó libre nuevamente.'
+      );
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'No se pudo cancelar la cita.');
     }
@@ -354,8 +645,11 @@ export function App() {
     payload: { status?: AppointmentStatus; adminNotes?: string }
   ) {
     try {
-      await adminUpdateAppointment(appointmentId, payload);
+      const updated = await adminUpdateAppointment(appointmentId, payload);
       showToast('success', 'Cita actualizada correctamente.');
+      if (payload.status === 'cancelada' && updated.googleCalendarEventId) {
+        queueCalendarDeleteAction(updated);
+      }
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'No se pudo actualizar la cita.');
     }
@@ -389,6 +683,39 @@ export function App() {
     }
   }
 
+  const handleLoadStaff = useCallback(async () => {
+    if (!isAdmin) return;
+    setLoadingStaff(true);
+    try {
+      const list = await listStaffMembers();
+      setStaffMembers(list);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo cargar el equipo.');
+    } finally {
+      setLoadingStaff(false);
+    }
+  }, [isAdmin]);
+
+  async function handleAddStaff(payload: { email: string; name: string }) {
+    try {
+      const member = await addStaffMember(payload);
+      setStaffMembers((prev) => [...prev.filter((m) => m.email !== member.email), member]);
+      showToast('success', `${member.name} (${member.email}) fue autorizada en Recepción.`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo agregar al equipo.');
+    }
+  }
+
+  async function handleRemoveStaff(email: string) {
+    try {
+      await removeStaffMember(email);
+      setStaffMembers((prev) => prev.filter((m) => m.email !== email));
+      showToast('success', `Se revocó el acceso de ${email}.`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'No se pudo revocar el acceso.');
+    }
+  }
+
   return (
     <div>
       <header className="topbar">
@@ -418,7 +745,7 @@ export function App() {
               onClick={() => setActiveTab('agenda')}
             >
               <Calendar size={16} />
-              Agenda
+              Agenda pública
             </button>
             <button
               id="nav-mis-citas"
@@ -428,13 +755,20 @@ export function App() {
             >
               <CalendarCheck size={16} />
               Mis citas
-              {user && patientAppointments.filter((a) => a.status === 'pendiente' || a.status === 'confirmada').length > 0 && (
-                <span className="badge badge-confirmada" style={{ padding: '0.08rem 0.45rem' }}>
-                  {patientAppointments.filter((a) => a.status === 'pendiente' || a.status === 'confirmada').length}
-                </span>
-              )}
+              {user &&
+                patientAppointments.filter(
+                  (a) => a.status === 'pendiente' || a.status === 'confirmada' || a.status === 'en_consulta'
+                ).length > 0 && (
+                  <span className="badge badge-confirmada" style={{ padding: '0.08rem 0.45rem' }}>
+                    {
+                      patientAppointments.filter(
+                        (a) => a.status === 'pendiente' || a.status === 'confirmada' || a.status === 'en_consulta'
+                      ).length
+                    }
+                  </span>
+                )}
             </button>
-            {isAdmin && (
+            {canOperateReception && (
               <button
                 id="nav-admin"
                 type="button"
@@ -442,7 +776,7 @@ export function App() {
                 onClick={() => setActiveTab('admin')}
               >
                 <ShieldCheck size={16} />
-                Panel médico
+                {isAdmin ? 'Recepción y médico' : 'Panel recepción'}
               </button>
             )}
           </nav>
@@ -460,7 +794,9 @@ export function App() {
                   )}
                   <div className="user-meta">
                     <span className="user-name">{user.displayName || user.email}</span>
-                    <span className="user-role">{isAdmin ? 'Médico · Admin' : 'Paciente'}</span>
+                    <span className="user-role">
+                      {isAdmin ? 'Médico · Admin' : isStaffRole ? 'Recepción' : 'Paciente'}
+                    </span>
                   </div>
                 </div>
                 <button
@@ -519,11 +855,22 @@ export function App() {
 
         {activeTab === 'agenda' && (
           <>
+            {canOperateReception && (
+              <div className="alert alert-info" style={{ alignItems: 'center' }}>
+                <div>
+                  Estás conectado como <strong>{isAdmin ? 'Médico Administrador' : 'Recepción'}</strong>. Abre el tablero interactivo con <strong>Drag &amp; Drop</strong>, agenda por teléfono y sincronización con Google Calendar.
+                </div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => setActiveTab('admin')}>
+                  Abrir Calendario Drag &amp; Drop
+                </button>
+              </div>
+            )}
+
             <div className="page-header">
               <div>
                 <h1 className="page-title">Disponibilidad de Citas Médicas</h1>
                 <p className="page-subtitle">
-                  Selecciona una especialidad y elige un horario libre para reservar tu consulta. No necesitas cuenta para consultar disponibilidad.
+                  Selecciona una especialidad y elige un horario libre para agendar tu consulta única o recurrente.
                 </p>
               </div>
               <div className="privacy-note">
@@ -656,6 +1003,7 @@ export function App() {
                         onClick={() => {
                           if (status === 'free') {
                             setBookingSlot({
+                              mode: 'patient',
                               specialty: selectedSpecialty,
                               date: selectedDate,
                               time,
@@ -697,7 +1045,7 @@ export function App() {
               <div>
                 <h1 className="page-title">Mis Citas Médicas</h1>
                 <p className="page-subtitle">
-                  Revisa el estado de tus reservas activas, consulta tu historial o cancela una cita cuando lo necesites.
+                  Revisa tus reservas activas, reagenda a otro horario disponible, agrégalas a tu Google Calendar o cancela cuando lo necesites.
                 </p>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => setActiveTab('agenda')}>
@@ -715,34 +1063,64 @@ export function App() {
               standaloneUrl={standaloneUrl}
               onSignIn={handleSignIn}
               onCancelAppointment={handleCancelAppointment}
+              onOpenReschedule={(appt) => setRescheduleTarget(appt)}
               onGoToSchedule={() => setActiveTab('agenda')}
             />
           </>
         )}
 
-        {activeTab === 'admin' && isAdmin && (
+        {activeTab === 'admin' && canOperateReception && (
           <>
             <div className="page-header">
               <div>
-                <h1 className="page-title">Panel Médico y Administración</h1>
+                <h1 className="page-title">
+                  {isAdmin ? 'Panel Médico y Recepción' : 'Panel de Recepción y Agenda'}
+                </h1>
                 <p className="page-subtitle">
-                  Gestiona la agenda completa de pacientes, actualiza estados clínicos y controla los bloques disponibles del consultorio.
+                  Arrastra y suelta citas para reagendar al instante, registra citas telefónicas únicas o recurrentes y sincroniza con Google Calendar.
                 </p>
               </div>
             </div>
 
             <AdminPanel
+              isAdmin={isAdmin}
               specialties={specialties}
               appointments={adminAppointments}
+              calendarAppointments={calendarAppointments}
               loadingAppointments={loadingAdminAppts}
               adminDateFilter={adminDateFilter}
               onAdminDateFilterChange={setAdminDateFilter}
               selectedDate={selectedDate}
               onSelectedDateChange={setSelectedDate}
+              calendarMode={calendarMode}
+              onCalendarModeChange={setCalendarMode}
+              calendarSpecialtyId={selectedSpecialtyId}
+              onCalendarSpecialtyIdChange={setSelectedSpecialtyId}
               slotMap={slotMap}
+              calendarConnected={calendarConnected}
+              calendarAuthError={calendarAuthError}
+              onConnectGoogleCalendar={handleConnectGoogleCalendar}
+              onDisconnectGoogleCalendar={handleDisconnectGoogleCalendar}
+              onDropReschedule={handleDropReschedule}
+              onQuickBookSlot={(target) =>
+                setBookingSlot({
+                  mode: 'reception',
+                  specialty: target.specialty,
+                  date: target.date,
+                  time: target.time,
+                })
+              }
+              onOpenRescheduleModal={(appt) => setRescheduleTarget(appt)}
               onUpdateAppointment={handleAdminUpdateAppointment}
               onBlockSlots={handleAdminBlockSlots}
               onUnblockSlot={handleAdminUnblockSlot}
+              onRequestCalendarSync={queueCalendarSyncAction}
+              onRequestCalendarDelete={queueCalendarDeleteAction}
+              staffMembers={staffMembers}
+              loadingStaff={loadingStaff}
+              onLoadStaff={handleLoadStaff}
+              onAddStaff={handleAddStaff}
+              onRemoveStaff={handleRemoveStaff}
             />
           </>
         )}
@@ -750,6 +1128,7 @@ export function App() {
 
       {bookingSlot && (
         <BookingModal
+          mode={bookingSlot.mode}
           specialty={bookingSlot.specialty}
           date={bookingSlot.date}
           time={bookingSlot.time}
@@ -760,6 +1139,31 @@ export function App() {
           onSignIn={handleSignIn}
           onClose={() => setBookingSlot(null)}
           onConfirm={handleConfirmBooking}
+        />
+      )}
+
+      {rescheduleTarget && (
+        <RescheduleModal
+          appointment={rescheduleTarget}
+          specialties={specialties}
+          canChangeSpecialty={canOperateReception}
+          onClose={() => setRescheduleTarget(null)}
+          onConfirm={handleRescheduleConfirm}
+        />
+      )}
+
+      {pendingCalendarAction && (
+        <CalendarConfirmModal
+          action={pendingCalendarAction}
+          busy={calendarBusy}
+          error={calendarModalError}
+          onConfirm={handleConfirmPendingCalendarAction}
+          onCancel={() => {
+            if (!calendarBusy) {
+              setPendingCalendarAction(null);
+              setCalendarModalError(null);
+            }
+          }}
         />
       )}
     </div>
