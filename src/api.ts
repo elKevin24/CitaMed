@@ -5,14 +5,25 @@ import type {
   Appointment,
   AppointmentStatus,
   BookingChannel,
+  ClinicalEncounter,
   ClinicSettings,
+  EncounterStatus,
+  ExamOrder,
+  InventoryCategory,
+  InventoryItem,
+  InventoryMovement,
+  InventoryMovementType,
+  InventoryUnit,
+  PatientRecord,
   PatientSuggestion,
+  PrescriptionItem,
   RecurrenceType,
   SlotConflict,
   Specialty,
   StaffMember,
   StaffRole,
   UserProfile,
+  VitalsData,
 } from './types';
 
 export class ApiConflictError extends Error {
@@ -357,4 +368,230 @@ export async function updateClinicSettings(payload: {
   });
   const data = await parseResponse<{ settings: ClinicSettings }>(res);
   return data.settings;
+}
+
+// ============================================================
+// CitaMed v4: Clinical Charts & Inventory Kardex API
+// ============================================================
+
+export async function listClinicalPatients(params?: {
+  specialtyId?: string;
+  q?: string;
+}): Promise<PatientRecord[]> {
+  const headers = await getAuthHeaders();
+  const qs = new URLSearchParams();
+  if (params?.specialtyId) qs.set('specialtyId', params.specialtyId);
+  if (params?.q) qs.set('q', params.q);
+  const res = await fetch(`/api/clinical/patients?${qs.toString()}`, { headers });
+  const data = await parseResponse<{ patients: PatientRecord[] }>(res);
+  return data.patients;
+}
+
+export async function createClinicalPatient(payload: {
+  specialtyId: string;
+  fullName: string;
+  phone?: string;
+  email?: string;
+  documentId?: string;
+  birthDate?: string;
+  sex?: 'F' | 'M' | 'otro' | '';
+  address?: string;
+  emergencyContact?: string;
+  allergies?: string;
+  chronicConditions?: string;
+  currentMedications?: string;
+}): Promise<PatientRecord> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/clinical/patients', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ patient: PatientRecord }>(res);
+  return data.patient;
+}
+
+export async function updateClinicalPatient(
+  patientId: string,
+  payload: Partial<{
+    fullName: string;
+    phone: string;
+    email: string;
+    documentId: string;
+    birthDate: string;
+    sex: 'F' | 'M' | 'otro' | '';
+    address: string;
+    emergencyContact: string;
+    allergies: string;
+    chronicConditions: string;
+    currentMedications: string;
+  }>
+): Promise<PatientRecord> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clinical/patients/${encodeURIComponent(patientId)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ patient: PatientRecord }>(res);
+  return data.patient;
+}
+
+export async function loadPatientHistory(patientId: string): Promise<{
+  patient: PatientRecord;
+  encounters: ClinicalEncounter[];
+}> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clinical/patients/${encodeURIComponent(patientId)}/history`, { headers });
+  return parseResponse(res);
+}
+
+export async function createClinicalEncounter(payload: {
+  patientId: string;
+  appointmentId?: string;
+  date?: string;
+  status?: EncounterStatus;
+  vitals?: VitalsData | null;
+  nursingNotes?: string;
+  prescriptions?: PrescriptionItem[];
+  exams?: ExamOrder[];
+  patientInstructions?: string;
+  nextFollowUpDate?: string;
+  nextFollowUpNotes?: string;
+  privateNote?: {
+    clinicalEvolution: string;
+    diagnosis: string;
+    privateDoctorNotes: string;
+  };
+}): Promise<ClinicalEncounter> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/clinical/encounters', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ encounter: ClinicalEncounter }>(res);
+  return data.encounter;
+}
+
+export async function updateClinicalEncounter(
+  encounterId: string,
+  payload: Partial<{
+    status: EncounterStatus;
+    vitals: VitalsData | null;
+    nursingNotes: string;
+    prescriptions: PrescriptionItem[];
+    exams: ExamOrder[];
+    patientInstructions: string;
+    nextFollowUpDate: string;
+    nextFollowUpNotes: string;
+    privateNote: {
+      clinicalEvolution: string;
+      diagnosis: string;
+      privateDoctorNotes: string;
+    };
+  }>
+): Promise<ClinicalEncounter> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clinical/encounters/${encodeURIComponent(encounterId)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ encounter: ClinicalEncounter }>(res);
+  return data.encounter;
+}
+
+export async function listInventoryItems(scope?: string): Promise<InventoryItem[]> {
+  const headers = await getAuthHeaders();
+  const qs = scope ? `?scope=${encodeURIComponent(scope)}` : '';
+  const res = await fetch(`/api/inventory/items${qs}`, { headers });
+  const data = await parseResponse<{ items: InventoryItem[] }>(res);
+  return data.items;
+}
+
+export async function createInventoryItem(payload: {
+  scope: string;
+  name: string;
+  category: InventoryCategory;
+  sku?: string;
+  unit: InventoryUnit;
+  currentStock: number;
+  minStock: number;
+  activeBatch?: string;
+  nextExpirationDate?: string;
+}): Promise<InventoryItem> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/inventory/items', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ item: InventoryItem }>(res);
+  return data.item;
+}
+
+export async function updateInventoryItem(
+  itemId: string,
+  payload: Partial<{
+    name: string;
+    category: InventoryCategory;
+    sku: string;
+    unit: InventoryUnit;
+    minStock: number;
+    active: boolean;
+  }>
+): Promise<InventoryItem> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/inventory/items/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await parseResponse<{ item: InventoryItem }>(res);
+  return data.item;
+}
+
+export async function listInventoryMovements(itemId?: string): Promise<InventoryMovement[]> {
+  const headers = await getAuthHeaders();
+  const qs = itemId ? `?itemId=${encodeURIComponent(itemId)}` : '';
+  const res = await fetch(`/api/inventory/movements${qs}`, { headers });
+  const data = await parseResponse<{ movements: InventoryMovement[] }>(res);
+  return data.movements;
+}
+
+export async function createInventoryMovement(payload: {
+  itemId: string;
+  type: Exclude<InventoryMovementType, 'anulacion'>;
+  quantity: number;
+  direction?: 'in' | 'out';
+  reason: string;
+  batchNumber?: string;
+  expirationDate?: string;
+  encounterId?: string;
+  prescriptionItemId?: string;
+  appointmentId?: string;
+  patientName?: string;
+  idempotencyKey?: string;
+}): Promise<{ duplicate: boolean; item: InventoryItem | null; movement: InventoryMovement | null }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/inventory/movements', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(res);
+}
+
+export async function reverseInventoryMovement(
+  movementId: string,
+  reason: string
+): Promise<{ item: InventoryItem; reversal: InventoryMovement }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/inventory/movements/${encodeURIComponent(movementId)}/reverse`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ reason }),
+  });
+  return parseResponse(res);
 }

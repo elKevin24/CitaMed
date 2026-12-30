@@ -1725,3 +1725,93 @@ textarea {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* CitaMed v4: Prescription print sheet */
+.rx-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  border-bottom: 2px solid var(--brand);
+  padding-bottom: 0.75rem;
+  margin-bottom: 0.9rem;
+}
+
+.rx-patient-box {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.35rem 1rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0.65rem 0.85rem;
+  font-size: 0.88rem;
+  margin-bottom: 1rem;
+}
+
+.rx-section {
+  margin-bottom: 1rem;
+}
+
+.rx-section-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--brand);
+  margin-bottom: 0.4rem;
+}
+
+.rx-med-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.rx-followup {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.85rem;
+  font-size: 0.88rem;
+  margin-top: 0.75rem;
+}
+
+.rx-signature {
+  margin-top: 2.2rem;
+  width: 240px;
+  text-align: center;
+  margin-left: auto;
+  font-size: 0.88rem;
+}
+
+.rx-signature-line {
+  border-top: 1px solid var(--text-primary);
+  margin-bottom: 0.35rem;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .rx-printable-area,
+  .rx-printable-area * {
+    visibility: visible;
+  }
+  .print-modal-backdrop {
+    position: static;
+    background: #fff;
+    padding: 0;
+  }
+  .rx-print-sheet {
+    position: fixed;
+    inset: 0;
+    max-width: 100% !important;
+    box-shadow: none;
+    border: none;
+    margin: 0;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

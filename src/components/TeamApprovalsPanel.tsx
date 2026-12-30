@@ -121,7 +121,7 @@ export function TeamApprovalsPanel({
       await onSaveStaffDirect({
         email: directEmail.trim().toLowerCase(),
         name: directName.trim(),
-        role: canManageAll ? directRole : 'recepcion',
+        role: canManageAll ? directRole : directRole === 'enfermeria' ? 'enfermeria' : 'recepcion',
         specialtyIds: directSpecs,
         canApproveClinicChanges: canManageAll && directRole === 'medico' ? directIsDirector : false,
       });
@@ -289,8 +289,8 @@ export function TeamApprovalsPanel({
                 <div className="appointment-main">
                   <div className="appointment-top">
                     <strong>{m.name}</strong>
-                    <span className={`badge ${m.role === 'medico' ? 'badge-completada' : 'badge-confirmada'}`}>
-                      {m.role === 'medico' ? 'Médico' : 'Secretaria'}
+                    <span className={`badge ${m.role === 'medico' ? 'badge-completada' : m.role === 'enfermeria' ? 'badge-series' : 'badge-confirmada'}`}>
+                      {m.role === 'medico' ? 'Médico' : m.role === 'enfermeria' ? 'Enfermería' : 'Secretaria'}
                     </span>
                     {m.canApproveClinicChanges && (
                       <span className="badge badge-series">Director</span>
@@ -304,7 +304,7 @@ export function TeamApprovalsPanel({
                     </span>
                   </div>
                 </div>
-                {isDirectManager && (canManageAll || m.role === 'recepcion') && m.email !== profile.email && (
+                {isDirectManager && (canManageAll || m.role !== 'medico') && m.email !== profile.email && (
                   <button
                     type="button"
                     className="btn btn-danger-soft btn-sm"
@@ -335,8 +335,8 @@ export function TeamApprovalsPanel({
           <div className="section-label">
             <UserPlus size={15} />
             {canManageAll
-              ? 'Agregar médico o secretaria directamente'
-              : 'Agregar secretaria a mi agenda'}
+              ? 'Agregar médico, enfermería o secretaria directamente'
+              : 'Agregar secretaria o enfermería a mi agenda'}
           </div>
           <form onSubmit={handleDirectSubmit} style={{ display: 'grid', gap: '0.85rem' }}>
             <div className="form-row-2">
@@ -366,32 +366,31 @@ export function TeamApprovalsPanel({
               </div>
             </div>
 
-            {canManageAll && (
-              <div className="form-row-2">
-                <div className="field-group">
-                  <label htmlFor="direct-role" className="field-label">Rol</label>
-                  <select
-                    id="direct-role"
-                    className="select"
-                    value={directRole}
-                    onChange={(e) => setDirectRole(e.target.value as StaffRole)}
-                  >
-                    <option value="recepcion">Secretaria / Recepción</option>
-                    <option value="medico">Médico</option>
-                  </select>
-                </div>
-                {directRole === 'medico' && (
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.4rem', fontSize: '0.86rem' }}>
-                    <input
-                      type="checkbox"
-                      checked={directIsDirector}
-                      onChange={(e) => setDirectIsDirector(e.target.checked)}
-                    />
-                    Designar como Médico Director (aprueba nuevos doctores)
-                  </label>
-                )}
+            <div className="form-row-2">
+              <div className="field-group">
+                <label htmlFor="direct-role" className="field-label">Rol</label>
+                <select
+                  id="direct-role"
+                  className="select"
+                  value={directRole}
+                  onChange={(e) => setDirectRole(e.target.value as StaffRole)}
+                >
+                  <option value="recepcion">Secretaria / Recepción</option>
+                  <option value="enfermeria">Enfermería / Asistente Clínica</option>
+                  {canManageAll && <option value="medico">Médico</option>}
+                </select>
               </div>
-            )}
+              {canManageAll && directRole === 'medico' && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.4rem', fontSize: '0.86rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={directIsDirector}
+                    onChange={(e) => setDirectIsDirector(e.target.checked)}
+                  />
+                  Designar como Médico Director (aprueba nuevos doctores)
+                </label>
+              )}
+            </div>
 
             <div className="field-group">
               <span className="field-label">Especialidades / médicos asignados</span>

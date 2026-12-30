@@ -62,6 +62,7 @@ interface DragDropCalendarProps {
   onQuickBookSlot: (target: { specialty: Specialty; date: string; time: string }) => void;
   onOpenRescheduleModal: (appointment: Appointment) => void;
   onOpenCloseDay?: () => void;
+  onOpenClinicalChart?: (appointment: Appointment) => void;
   onUpdateAppointment?: (
     appointmentId: string,
     payload: { status?: AppointmentStatus; adminNotes?: string }
@@ -90,6 +91,7 @@ export function DragDropCalendar({
   onQuickBookSlot,
   onOpenRescheduleModal,
   onOpenCloseDay,
+  onOpenClinicalChart,
   onUpdateAppointment,
   onRequestCalendarSync,
   onRequestCalendarDelete,
@@ -773,6 +775,19 @@ export function DragDropCalendar({
             </div>
 
             <div className="modal-footer">
+              {onOpenClinicalChart && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    const target = detailAppt;
+                    setDetailApptId(null);
+                    onOpenClinicalChart(target);
+                  }}
+                >
+                  Abrir ficha / triaje
+                </button>
+              )}
               {canDragAppointment(detailAppt) && (
                 <button
                   type="button"

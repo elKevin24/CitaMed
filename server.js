@@ -17,8 +17,14 @@ const ADMIN_EMAIL = 'kevcordon5@gmail.com';
 const ALLOWED_STATUSES = new Set(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada']);
 const ALLOWED_RECURRENCES = new Set(['unica', 'semanal', 'quincenal', 'mensual']);
 const ALLOWED_CHANNELS = new Set(['web', 'llamada', 'whatsapp', 'presencial']);
-const ALLOWED_STAFF_ROLES = new Set(['recepcion', 'medico']);
+const ALLOWED_STAFF_ROLES = new Set(['recepcion', 'enfermeria', 'medico']);
 const ALLOWED_REQUEST_TYPES = new Set(['add_staff', 'remove_staff', 'add_doctor', 'update_specialty']);
+const ALLOWED_ENCOUNTER_STATUSES = new Set(['en_triaje', 'en_consulta', 'finalizada']);
+const ALLOWED_EXAM_STATUSES = new Set(['solicitado', 'realizado', 'revisado']);
+const ALLOWED_SEXES = new Set(['F', 'M', 'otro', '']);
+const ALLOWED_INVENTORY_CATEGORIES = new Set(['medicamento', 'insumo', 'laboratorio', 'otro']);
+const ALLOWED_INVENTORY_UNITS = new Set(['unidad', 'tableta', 'ampolla', 'frasco', 'caja', 'blister']);
+const ALLOWED_MOVEMENT_TYPES = new Set(['entrada', 'consumo_consulta', 'dispensacion_receta', 'ajuste']);
 const DATE_RE = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
 const TIME_RE = /^[0-9]{2}:[0-9]{2}$/;
 const SLUG_RE = /^[a-z0-9-]{2,50}$/;
@@ -256,6 +262,156 @@ function canAccessSpecialty(user, specialtyId) {
   if (user.isAdmin) return true;
   if (!user.isStaff) return false;
   return user.specialtyIds.includes(specialtyId);
+}
+
+function isClinicalStaffForSpecialty(user, specialtyId) {
+  if (!user || !specialtyId) return false;
+  if (user.isAdmin) return true;
+  if (!user.isStaff) return false;
+  return (user.role === 'enfermeria' || user.role === 'medico') && user.specialtyIds.includes(specialtyId);
+}
+
+function isDoctorForSpecialty(user, specialtyId) {
+  if (!user || !specialtyId) return false;
+  if (user.isAdmin) return true;
+  if (!user.isStaff) return false;
+  return user.role === 'medico' && user.specialtyIds.includes(specialtyId);
+}
+
+function canAccessInventoryScope(user, scope) {
+  if (!user || !scope) return false;
+  if (user.isAdmin) return true;
+  if (!user.isStaff) return false;
+  if (scope === 'general') return true;
+  return user.specialtyIds.includes(scope);
+}
+
+function getStaffRoleLabel(user) {
+  if (user?.isAdmin) return 'Admin Master';
+  if (user?.role === 'medico') return 'Médico';
+  if (user?.role === 'enfermeria') return 'Enfermería';
+  return 'Recepción';
+}
+
+function normalizePhoneDigits(raw) {
+  return String(raw || '').replace(/\D/g, '').slice(0, 20);
+}
+
+function sanitizeSafeUrl(value) {
+  const s = sanitizeText(value, 500);
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function parseOptionalBoundedNumber(value, min, max) {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return undefined; // signals invalid number
+  if (n < min || n > max) return undefined;
+  return Math.round(n * 100) / 100;
+}
+
+function sanitizeVitalsInput(raw, authorName, nowIso) {
+  if (!raw || typeof raw !== 'object') return { error: 'Datos de signos vitales inválidos.' };
+  const weightKg = parseOptionalBoundedNumber(raw.weightKg, 0.3, 400);
+  const heightCm = parseOptionalBoundedNumber(raw.heightCm, 20, 260);
+  const temperatureC = parseOptionalBoundedNumber(raw.temperatureC, 30, 45);
+  const heartRateBpm = parseOptionalBoundedNumber(raw.heartRateBpm, 20, 260);
+  const oxygenSatPct = parseOptionalBoundedNumber(raw.oxygenSatPct, 30, 100);
+  const glucoseMgDl = parseOptionalBoundedNumber(raw.glucoseMgDl, 10, 1200);
+  if (
+    weightKg === undefined ||
+    heightCm === undefined ||
+    temperatureC === undefined ||
+    heartRateBpm === undefined ||
+    oxygenSatPct === undefined ||
+    glucoseMgDl === undefined
+  ) {
+    return { error: 'Uno o más signos vitales tienen valores numéricos fuera de rango o inválidos.' };
+  }
+  const bloodPressure = sanitizeText(raw.bloodPressure || '', 20);
+  return {
+    vitals: {
+      weightKg,
+      heightCm,
+      bloodPressure,
+      temperatureC,
+      heartRateBpm,
+      oxygenSatPct,
+      glucoseMgDl,
+      recordedBy: authorName,
+      recordedAt: nowIso,
+    },
+  };
+}
+
+function sanitizePrescriptionsInput(rawList, prevList = []) {
+  if (!Array.isArray(rawList)) return { error: 'La lista de medicamentos debe ser un arreglo.' };
+  const prevById = new Map(
+    (Array.isArray(prevList) ? prevList : []).map((p) => [p.id, p])
+  );
+  const result = [];
+  const seenIds = new Set();
+  for (const item of rawList.slice(0, 30)) {
+    const medicationName = sanitizeText(item?.medicationName, 140);
+    if (!medicationName) continue;
+    let id = sanitizeText(item?.id, 64);
+    if (!id || seenIds.has(id)) id = crypto.randomUUID().slice(0, 16);
+    seenIds.add(id);
+    const prev = prevById.get(id);
+    const qty = parseOptionalBoundedNumber(item?.quantityToDispense, 1, 1000);
+    if (qty === undefined) {
+      return { error: `Cantidad inválida para ${medicationName}.` };
+    }
+    const inventoryItemId = sanitizeText(item?.inventoryItemId || '', 80);
+    result.push({
+      id,
+      inventoryItemId,
+      medicationName,
+      dose: sanitizeText(item?.dose, 80),
+      frequency: sanitizeText(item?.frequency, 80),
+      duration: sanitizeText(item?.duration, 80),
+      instructions: sanitizeText(item?.instructions, 240),
+      quantityToDispense: qty,
+      dispensedMovementId: prev?.dispensedMovementId || '',
+    });
+  }
+  return { prescriptions: result };
+}
+
+function sanitizeExamsInput(rawList, nowIso) {
+  if (!Array.isArray(rawList)) return { error: 'La lista de exámenes debe ser un arreglo.' };
+  const result = [];
+  const seenIds = new Set();
+  for (const item of rawList.slice(0, 30)) {
+    const examType = sanitizeText(item?.examType, 120);
+    if (!examType) continue;
+    let id = sanitizeText(item?.id, 64);
+    if (!id || seenIds.has(id)) id = crypto.randomUUID().slice(0, 16);
+    seenIds.add(id);
+    const status = ALLOWED_EXAM_STATUSES.has(item?.status) ? item.status : 'solicitado';
+    const rawUrl = sanitizeText(item?.externalUrl || '', 500);
+    const externalUrl = rawUrl ? sanitizeSafeUrl(rawUrl) : '';
+    if (rawUrl && !externalUrl) {
+      return { error: `El enlace de resultado para "${examType}" debe iniciar con https:// o http://.` };
+    }
+    result.push({
+      id,
+      examType,
+      status,
+      instructions: sanitizeText(item?.instructions, 240),
+      resultSummary: sanitizeText(item?.resultSummary, 400),
+      externalUrl,
+      updatedAt: nowIso,
+    });
+  }
+  return { exams: result };
 }
 
 function canApproveRequest(user, reqData) {
@@ -499,7 +655,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'citamed',
-    version: '3.0.0',
+    version: '4.0.0',
     timestamp: new Date().toISOString(),
   });
 });
@@ -1503,11 +1659,11 @@ app.post('/api/admin/staff', requireAuth, requireDoctorOrAdmin, async (req, res)
       return res.status(400).json({ error: 'Selecciona al menos una especialidad/médico asignado.' });
     }
 
-    // Doctor (non-director) can only add secretaries to their own specialties
+    // Doctor (non-director) can only add secretaries or nurses to their own specialties
     if (!req.user.isAdmin && !req.user.canApproveClinicChanges) {
-      if (role !== 'recepcion' || !specialtyIds.every((id) => req.user.specialtyIds.includes(id))) {
+      if (role === 'medico' || !specialtyIds.every((id) => req.user.specialtyIds.includes(id))) {
         return res.status(403).json({
-          error: 'Como médico solo puedes asignar secretarias a tu propia agenda. Para nuevos doctores envía una solicitud al Médico Director.',
+          error: 'Como médico solo puedes asignar secretarias o enfermería a tu propia agenda. Para nuevos doctores envía una solicitud al Médico Director.',
         });
       }
     }
@@ -1576,9 +1732,9 @@ app.delete('/api/admin/staff/:email', requireAuth, requireDoctorOrAdmin, async (
     const data = snap.data();
     const currentSpecs = Array.isArray(data.specialtyIds) ? data.specialtyIds : [];
 
-    // If a doctor (non-director) removes a secretary, ONLY unlink their own specialtyIds!
+    // If a doctor (non-director) removes a secretary or nurse, ONLY unlink their own specialtyIds!
     if (!req.user.isAdmin && !req.user.canApproveClinicChanges) {
-      if (data.role !== 'recepcion') {
+      if (data.role === 'medico') {
         return res.status(403).json({ error: 'Solo el Médico Director o administrador puede dar de baja a otro médico.' });
       }
       const specsToRemove = unlinkSpecialtyId
@@ -1925,6 +2081,953 @@ app.put('/api/admin/settings', requireAuth, requireDirectorOrAdmin, async (req, 
   } catch (err) {
     console.error('Update clinic settings error:', err);
     return res.status(500).json({ error: 'No se pudo guardar la configuración del consultorio.' });
+  }
+});
+
+// ============================================================
+// CitaMed v4: CLINICAL PATIENTS, ENCOUNTERS & PRIVATE NOTES
+// ============================================================
+app.get('/api/clinical/patients', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const requestedSpec = sanitizeText(req.query?.specialtyId, 50);
+    const q = sanitizeText(req.query?.q, 80).toLowerCase();
+    const qDigits = normalizePhoneDigits(q);
+
+    let snap;
+    if (requestedSpec) {
+      if (!SLUG_RE.test(requestedSpec)) {
+        return res.status(400).json({ error: 'Especialidad inválida.' });
+      }
+      if (!canAccessSpecialty(req.user, requestedSpec)) {
+        return res.status(403).json({ error: 'No tienes acceso a los pacientes de esta especialidad.' });
+      }
+      snap = await db.collection('patients').where('specialtyId', '==', requestedSpec).limit(120).get();
+    } else if (req.user.isAdmin) {
+      snap = await db.collection('patients').limit(120).get();
+    } else {
+      const allowed = req.user.specialtyIds.slice(0, 10);
+      if (allowed.length === 0) return res.json({ patients: [] });
+      snap = await db.collection('patients').where('specialtyId', 'in', allowed).limit(120).get();
+    }
+
+    let patients = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    if (q) {
+      patients = patients.filter((p) => {
+        const hay = `${p.fullName || ''} ${p.phone || ''} ${p.email || ''} ${p.documentId || ''}`.toLowerCase();
+        if (hay.includes(q)) return true;
+        if (qDigits.length >= 4 && String(p.normalizedPhone || '').includes(qDigits)) return true;
+        return false;
+      });
+    }
+    patients.sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+    return res.json({ patients: patients.slice(0, 60) });
+  } catch (err) {
+    console.error('List clinical patients error:', err);
+    return res.status(500).json({ error: 'No se pudo cargar la lista de pacientes.' });
+  }
+});
+
+app.post('/api/clinical/patients', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const specialtyId = sanitizeText(req.body?.specialtyId, 50);
+    if (!SLUG_RE.test(specialtyId)) {
+      return res.status(400).json({ error: 'Selecciona una especialidad válida.' });
+    }
+    if (!canAccessSpecialty(req.user, specialtyId)) {
+      return res.status(403).json({ error: 'No tienes permiso para crear fichas en esta especialidad.' });
+    }
+
+    const fullName = sanitizeText(req.body?.fullName, 120);
+    const phone = sanitizeText(req.body?.phone, 30);
+    const email = normalizeEmail(req.body?.email);
+    const documentId = sanitizeText(req.body?.documentId, 40);
+    const birthDate = sanitizeText(req.body?.birthDate, 10);
+    const sex = ALLOWED_SEXES.has(req.body?.sex) ? req.body.sex : '';
+    const address = sanitizeText(req.body?.address, 200);
+    const emergencyContact = sanitizeText(req.body?.emergencyContact, 120);
+
+    if (fullName.length < 2) {
+      return res.status(400).json({ error: 'Ingresa el nombre completo del paciente.' });
+    }
+    if (email && !EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'El correo electrónico del paciente no es válido.' });
+    }
+    if (birthDate && !/^(19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(birthDate)) {
+      return res.status(400).json({ error: 'La fecha de nacimiento debe tener formato YYYY-MM-DD.' });
+    }
+
+    const isClinical = isClinicalStaffForSpecialty(req.user, specialtyId);
+    const allergies = isClinical ? sanitizeText(req.body?.allergies, 300) : '';
+    const chronicConditions = isClinical ? sanitizeText(req.body?.chronicConditions, 400) : '';
+    const currentMedications = isClinical ? sanitizeText(req.body?.currentMedications, 400) : '';
+
+    const nowIso = new Date().toISOString();
+    const author = `${req.user.name} (${getStaffRoleLabel(req.user)})`;
+    const patientDoc = {
+      specialtyId,
+      fullName,
+      phone,
+      normalizedPhone: normalizePhoneDigits(phone),
+      email,
+      documentId,
+      birthDate,
+      sex,
+      address,
+      emergencyContact,
+      allergies,
+      chronicConditions,
+      currentMedications,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy: author,
+    };
+
+    const ref = await db.collection('patients').add(patientDoc);
+    return res.status(201).json({ patient: { id: ref.id, ...patientDoc } });
+  } catch (err) {
+    console.error('Create clinical patient error:', err);
+    return res.status(500).json({ error: 'No se pudo crear la ficha del paciente.' });
+  }
+});
+
+app.patch('/api/clinical/patients/:id', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const patientId = sanitizeText(req.params.id, 128);
+    if (!patientId) return res.status(400).json({ error: 'Identificador inválido.' });
+
+    const ref = db.collection('patients').doc(patientId);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Ficha de paciente no encontrada.' });
+
+    const current = snap.data();
+    if (!canAccessSpecialty(req.user, current.specialtyId)) {
+      return res.status(403).json({ error: 'No tienes permiso para editar esta ficha.' });
+    }
+
+    const patch = {
+      updatedAt: new Date().toISOString(),
+      updatedBy: `${req.user.name} (${getStaffRoleLabel(req.user)})`,
+    };
+
+    if (req.body?.fullName !== undefined) {
+      const fullName = sanitizeText(req.body.fullName, 120);
+      if (fullName.length < 2) return res.status(400).json({ error: 'El nombre debe tener al menos 2 caracteres.' });
+      patch.fullName = fullName;
+    }
+    if (req.body?.phone !== undefined) {
+      const phone = sanitizeText(req.body.phone, 30);
+      patch.phone = phone;
+      patch.normalizedPhone = normalizePhoneDigits(phone);
+    }
+    if (req.body?.email !== undefined) {
+      const email = normalizeEmail(req.body.email);
+      if (email && !EMAIL_RE.test(email)) return res.status(400).json({ error: 'Correo electrónico inválido.' });
+      patch.email = email;
+    }
+    if (req.body?.documentId !== undefined) patch.documentId = sanitizeText(req.body.documentId, 40);
+    if (req.body?.birthDate !== undefined) {
+      const birthDate = sanitizeText(req.body.birthDate, 10);
+      if (birthDate && !/^(19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(birthDate)) {
+        return res.status(400).json({ error: 'Fecha de nacimiento inválida.' });
+      }
+      patch.birthDate = birthDate;
+    }
+    if (req.body?.sex !== undefined && ALLOWED_SEXES.has(req.body.sex)) patch.sex = req.body.sex;
+    if (req.body?.address !== undefined) patch.address = sanitizeText(req.body.address, 200);
+    if (req.body?.emergencyContact !== undefined) {
+      patch.emergencyContact = sanitizeText(req.body.emergencyContact, 120);
+    }
+
+    const wantsClinicalEdit =
+      req.body?.allergies !== undefined ||
+      req.body?.chronicConditions !== undefined ||
+      req.body?.currentMedications !== undefined;
+
+    if (wantsClinicalEdit) {
+      if (!isClinicalStaffForSpecialty(req.user, current.specialtyId)) {
+        return res.status(403).json({
+          error: 'Solo enfermería o el médico titular pueden editar alergias y antecedentes clínicos.',
+        });
+      }
+      if (req.body?.allergies !== undefined) patch.allergies = sanitizeText(req.body.allergies, 300);
+      if (req.body?.chronicConditions !== undefined) {
+        patch.chronicConditions = sanitizeText(req.body.chronicConditions, 400);
+      }
+      if (req.body?.currentMedications !== undefined) {
+        patch.currentMedications = sanitizeText(req.body.currentMedications, 400);
+      }
+    }
+
+    await ref.update(patch);
+    return res.json({ patient: { id: snap.id, ...current, ...patch } });
+  } catch (err) {
+    console.error('Update clinical patient error:', err);
+    return res.status(500).json({ error: 'No se pudo actualizar la ficha del paciente.' });
+  }
+});
+
+app.get('/api/clinical/patients/:id/history', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const patientId = sanitizeText(req.params.id, 128);
+    if (!patientId) return res.status(400).json({ error: 'Identificador inválido.' });
+
+    const patSnap = await db.collection('patients').doc(patientId).get();
+    if (!patSnap.exists) return res.status(404).json({ error: 'Ficha de paciente no encontrada.' });
+
+    const patient = { id: patSnap.id, ...patSnap.data() };
+    if (!canAccessSpecialty(req.user, patient.specialtyId)) {
+      return res.status(403).json({ error: 'No tienes acceso a este expediente.' });
+    }
+
+    const encSnap = await db
+      .collection('clinicalEncounters')
+      .where('patientId', '==', patientId)
+      .limit(30)
+      .get();
+
+    const canSeeVitals = isClinicalStaffForSpecialty(req.user, patient.specialtyId);
+    const canSeePrivate = isDoctorForSpecialty(req.user, patient.specialtyId);
+
+    const encDocs = encSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((e) => e.specialtyId === patient.specialtyId)
+      .sort((a, b) => String(b.date || b.createdAt || '').localeCompare(String(a.date || a.createdAt || '')));
+
+    let privateMap = new Map();
+    if (canSeePrivate && encDocs.length > 0) {
+      const privSnaps = await Promise.all(
+        encDocs.map((e) => db.collection('clinicalPrivateNotes').doc(e.id).get())
+      );
+      privSnaps.forEach((ps, idx) => {
+        if (ps.exists) {
+          privateMap.set(encDocs[idx].id, ps.data());
+        }
+      });
+    }
+
+    const encounters = encDocs.map((e) => ({
+      ...e,
+      vitals: canSeeVitals ? e.vitals || null : null,
+      nursingNotes: canSeeVitals ? e.nursingNotes || '' : '',
+      privateNote: canSeePrivate ? privateMap.get(e.id) || null : null,
+    }));
+
+    return res.json({ patient, encounters });
+  } catch (err) {
+    console.error('Load patient history error:', err);
+    return res.status(500).json({ error: 'No se pudo cargar el historial clínico.' });
+  }
+});
+
+app.post('/api/clinical/encounters', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const patientId = sanitizeText(req.body?.patientId, 128);
+    if (!patientId) return res.status(400).json({ error: 'Selecciona un paciente válido.' });
+
+    const patSnap = await db.collection('patients').doc(patientId).get();
+    if (!patSnap.exists) return res.status(404).json({ error: 'Paciente no encontrado.' });
+    const patient = patSnap.data();
+
+    const specialtyId = patient.specialtyId;
+    if (!canAccessSpecialty(req.user, specialtyId)) {
+      return res.status(403).json({ error: 'No tienes permiso para crear consultas en esta especialidad.' });
+    }
+    const isClinical = isClinicalStaffForSpecialty(req.user, specialtyId);
+    const isDoctor = isDoctorForSpecialty(req.user, specialtyId);
+
+    const specSnap = await db.collection('specialties').doc(specialtyId).get();
+    const spec = specSnap.exists ? specSnap.data() : { name: specialtyId, doctorName: '' };
+
+    const date = DATE_RE.test(sanitizeText(req.body?.date, 10))
+      ? sanitizeText(req.body.date, 10)
+      : getClinicTodayIso();
+    const appointmentId = sanitizeText(req.body?.appointmentId || '', 128);
+    const nowIso = new Date().toISOString();
+    const author = `${req.user.name} (${getStaffRoleLabel(req.user)})`;
+
+    let vitals = null;
+    if (req.body?.vitals) {
+      if (!isClinical) {
+        return res.status(403).json({ error: 'Solo enfermería o el médico pueden registrar signos vitales.' });
+      }
+      const vRes = sanitizeVitalsInput(req.body.vitals, author, nowIso);
+      if (vRes.error) return res.status(400).json({ error: vRes.error });
+      vitals = vRes.vitals;
+    }
+
+    let prescriptions = [];
+    if (req.body?.prescriptions !== undefined) {
+      if (!isClinical) {
+        return res.status(403).json({ error: 'Solo enfermería o el médico pueden registrar medicamentos en la receta.' });
+      }
+      const pRes = sanitizePrescriptionsInput(req.body.prescriptions, []);
+      if (pRes.error) return res.status(400).json({ error: pRes.error });
+      prescriptions = pRes.prescriptions;
+    }
+
+    let exams = [];
+    if (req.body?.exams !== undefined) {
+      if (!isClinical) {
+        return res.status(403).json({ error: 'Solo enfermería o el médico pueden registrar órdenes de exámenes.' });
+      }
+      const eRes = sanitizeExamsInput(req.body.exams, nowIso);
+      if (eRes.error) return res.status(400).json({ error: eRes.error });
+      exams = eRes.exams;
+    }
+
+    const status = ALLOWED_ENCOUNTER_STATUSES.has(req.body?.status)
+      ? req.body.status
+      : isDoctor
+      ? 'en_consulta'
+      : 'en_triaje';
+
+    const nextFollowUpDate = sanitizeText(req.body?.nextFollowUpDate || '', 10);
+    if (nextFollowUpDate && !DATE_RE.test(nextFollowUpDate)) {
+      return res.status(400).json({ error: 'La fecha sugerida de próximo control no es válida.' });
+    }
+
+    if (req.body?.privateNote && !isDoctor) {
+      return res.status(403).json({ error: 'Solo el médico titular puede escribir notas clínicas privadas.' });
+    }
+
+    const encounterRef = db.collection('clinicalEncounters').doc();
+    const encounterDoc = {
+      patientId,
+      patientName: patient.fullName,
+      specialtyId,
+      specialtyName: spec.name || specialtyId,
+      doctorName: spec.doctorName || '',
+      appointmentId,
+      date,
+      status,
+      vitals,
+      nursingNotes: isClinical ? sanitizeText(req.body?.nursingNotes || '', 600) : '',
+      prescriptions,
+      exams,
+      patientInstructions: isClinical ? sanitizeText(req.body?.patientInstructions || '', 800) : '',
+      nextFollowUpDate,
+      nextFollowUpNotes: sanitizeText(req.body?.nextFollowUpNotes || '', 240),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy: author,
+    };
+
+    let privateDoc = null;
+    await db.runTransaction(async (tx) => {
+      tx.set(encounterRef, encounterDoc);
+      if (isDoctor && req.body?.privateNote) {
+        privateDoc = {
+          encounterId: encounterRef.id,
+          patientId,
+          specialtyId,
+          clinicalEvolution: sanitizeText(req.body.privateNote.clinicalEvolution || '', 2000),
+          diagnosis: sanitizeText(req.body.privateNote.diagnosis || '', 600),
+          privateDoctorNotes: sanitizeText(req.body.privateNote.privateDoctorNotes || '', 2000),
+          updatedByEmail: req.user.email,
+          updatedAt: nowIso,
+        };
+        tx.set(db.collection('clinicalPrivateNotes').doc(encounterRef.id), privateDoc);
+      }
+    });
+
+    return res.status(201).json({
+      encounter: {
+        id: encounterRef.id,
+        ...encounterDoc,
+        vitals: isClinical ? encounterDoc.vitals : null,
+        privateNote: isDoctor ? privateDoc : null,
+      },
+    });
+  } catch (err) {
+    console.error('Create clinical encounter error:', err);
+    return res.status(500).json({ error: 'No se pudo guardar la consulta clínica.' });
+  }
+});
+
+app.patch('/api/clinical/encounters/:id', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const encounterId = sanitizeText(req.params.id, 128);
+    if (!encounterId) return res.status(400).json({ error: 'Identificador inválido.' });
+
+    const ref = db.collection('clinicalEncounters').doc(encounterId);
+    const privRef = db.collection('clinicalPrivateNotes').doc(encounterId);
+    const nowIso = new Date().toISOString();
+    const author = `${req.user.name} (${getStaffRoleLabel(req.user)})`;
+
+    const updated = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        const err = new Error('Consulta clínica no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const current = snap.data();
+      if (!canAccessSpecialty(req.user, current.specialtyId)) {
+        const err = new Error('No tienes permiso para editar esta consulta.');
+        err.statusCode = 403;
+        throw err;
+      }
+      const isClinical = isClinicalStaffForSpecialty(req.user, current.specialtyId);
+      const isDoctor = isDoctorForSpecialty(req.user, current.specialtyId);
+
+      const patch = { updatedAt: nowIso, updatedBy: author };
+
+      if (req.body?.status !== undefined) {
+        if (!ALLOWED_ENCOUNTER_STATUSES.has(req.body.status)) {
+          const err = new Error('Estado de consulta no válido.');
+          err.statusCode = 400;
+          throw err;
+        }
+        patch.status = req.body.status;
+      }
+
+      if (req.body?.vitals !== undefined) {
+        if (!isClinical) {
+          const err = new Error('Solo enfermería o el médico pueden editar signos vitales.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const vRes = sanitizeVitalsInput(req.body.vitals, author, nowIso);
+        if (vRes.error) {
+          const err = new Error(vRes.error);
+          err.statusCode = 400;
+          throw err;
+        }
+        patch.vitals = vRes.vitals;
+      }
+
+      if (req.body?.nursingNotes !== undefined) {
+        if (!isClinical) {
+          const err = new Error('Solo enfermería o el médico pueden editar notas de enfermería.');
+          err.statusCode = 403;
+          throw err;
+        }
+        patch.nursingNotes = sanitizeText(req.body.nursingNotes, 600);
+      }
+
+      if (req.body?.prescriptions !== undefined) {
+        if (!isClinical) {
+          const err = new Error('Solo enfermería o el médico pueden modificar la receta.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const pRes = sanitizePrescriptionsInput(req.body.prescriptions, current.prescriptions || []);
+        if (pRes.error) {
+          const err = new Error(pRes.error);
+          err.statusCode = 400;
+          throw err;
+        }
+        patch.prescriptions = pRes.prescriptions;
+      }
+
+      if (req.body?.exams !== undefined) {
+        if (!isClinical) {
+          const err = new Error('Solo enfermería o el médico pueden editar exámenes.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const eRes = sanitizeExamsInput(req.body.exams, nowIso);
+        if (eRes.error) {
+          const err = new Error(eRes.error);
+          err.statusCode = 400;
+          throw err;
+        }
+        patch.exams = eRes.exams;
+      }
+
+      if (req.body?.patientInstructions !== undefined) {
+        if (!isClinical) {
+          const err = new Error('Solo enfermería o el médico pueden editar las indicaciones.');
+          err.statusCode = 403;
+          throw err;
+        }
+        patch.patientInstructions = sanitizeText(req.body.patientInstructions, 800);
+      }
+
+      if (req.body?.nextFollowUpDate !== undefined) {
+        const nextFollowUpDate = sanitizeText(req.body.nextFollowUpDate, 10);
+        if (nextFollowUpDate && !DATE_RE.test(nextFollowUpDate)) {
+          const err = new Error('La fecha sugerida de próximo control no es válida.');
+          err.statusCode = 400;
+          throw err;
+        }
+        patch.nextFollowUpDate = nextFollowUpDate;
+      }
+      if (req.body?.nextFollowUpNotes !== undefined) {
+        patch.nextFollowUpNotes = sanitizeText(req.body.nextFollowUpNotes, 240);
+      }
+
+      let privateNote = null;
+      if (req.body?.privateNote !== undefined) {
+        if (!isDoctor) {
+          const err = new Error('Solo el médico titular puede acceder o editar las notas clínicas privadas.');
+          err.statusCode = 403;
+          throw err;
+        }
+        privateNote = {
+          encounterId,
+          patientId: current.patientId,
+          specialtyId: current.specialtyId,
+          clinicalEvolution: sanitizeText(req.body.privateNote?.clinicalEvolution || '', 2000),
+          diagnosis: sanitizeText(req.body.privateNote?.diagnosis || '', 600),
+          privateDoctorNotes: sanitizeText(req.body.privateNote?.privateDoctorNotes || '', 2000),
+          updatedByEmail: req.user.email,
+          updatedAt: nowIso,
+        };
+        tx.set(privRef, privateNote);
+      } else if (isDoctor) {
+        const existingPriv = await tx.get(privRef);
+        privateNote = existingPriv.exists ? existingPriv.data() : null;
+      }
+
+      tx.update(ref, patch);
+      return {
+        id: encounterId,
+        ...current,
+        ...patch,
+        vitals: isClinical ? patch.vitals ?? current.vitals ?? null : null,
+        nursingNotes: isClinical ? patch.nursingNotes ?? current.nursingNotes ?? '' : '',
+        privateNote: isDoctor ? privateNote : null,
+      };
+    });
+
+    return res.json({ encounter: updated });
+  } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
+    console.error('Update clinical encounter error:', err);
+    return res.status(500).json({ error: 'No se pudo actualizar la consulta clínica.' });
+  }
+});
+
+// ============================================================
+// CitaMed v4: MIXED INVENTORY (GENERAL + SPECIALTY) & KARDEX
+// ============================================================
+app.get('/api/inventory/items', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const requestedScope = sanitizeText(req.query?.scope, 50);
+    let snap;
+    if (requestedScope) {
+      if (requestedScope !== 'general' && !SLUG_RE.test(requestedScope)) {
+        return res.status(400).json({ error: 'Ámbito de inventario inválido.' });
+      }
+      if (!canAccessInventoryScope(req.user, requestedScope)) {
+        return res.status(403).json({ error: 'No tienes acceso al inventario privado de esta especialidad.' });
+      }
+      snap = await db.collection('inventoryItems').where('scope', '==', requestedScope).limit(150).get();
+    } else if (req.user.isAdmin) {
+      snap = await db.collection('inventoryItems').limit(200).get();
+    } else {
+      const allowedScopes = ['general', ...req.user.specialtyIds.slice(0, 9)];
+      snap = await db.collection('inventoryItems').where('scope', 'in', allowedScopes).limit(200).get();
+    }
+
+    const items = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    return res.json({ items });
+  } catch (err) {
+    console.error('List inventory items error:', err);
+    return res.status(500).json({ error: 'No se pudo cargar el inventario.' });
+  }
+});
+
+app.post('/api/inventory/items', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const scope = sanitizeText(req.body?.scope || 'general', 50);
+    if (scope !== 'general' && !SLUG_RE.test(scope)) {
+      return res.status(400).json({ error: 'Ámbito de bodega inválido.' });
+    }
+    if (!canAccessInventoryScope(req.user, scope)) {
+      return res.status(403).json({ error: 'No tienes permiso para agregar artículos en esta bodega.' });
+    }
+    const name = sanitizeText(req.body?.name, 120);
+    const category = ALLOWED_INVENTORY_CATEGORIES.has(req.body?.category) ? req.body.category : 'medicamento';
+    const unit = ALLOWED_INVENTORY_UNITS.has(req.body?.unit) ? req.body.unit : 'unidad';
+    const sku = sanitizeText(req.body?.sku || '', 40);
+    const rawStock = Number(req.body?.currentStock ?? 0);
+    const rawMin = Number(req.body?.minStock ?? 5);
+    const activeBatch = sanitizeText(req.body?.activeBatch || '', 60);
+    const nextExpirationDate = sanitizeText(req.body?.nextExpirationDate || '', 10);
+
+    if (name.length < 2) return res.status(400).json({ error: 'Ingresa el nombre del medicamento o insumo.' });
+    if (!Number.isFinite(rawStock) || rawStock < 0 || rawStock > 1_000_000) {
+      return res.status(400).json({ error: 'El stock inicial debe ser un número mayor o igual a 0.' });
+    }
+    if (!Number.isFinite(rawMin) || rawMin < 0 || rawMin > 100_000) {
+      return res.status(400).json({ error: 'El stock mínimo debe ser un número válido.' });
+    }
+    if (nextExpirationDate && !DATE_RE.test(nextExpirationDate)) {
+      return res.status(400).json({ error: 'Fecha de vencimiento inválida (YYYY-MM-DD).' });
+    }
+
+    const currentStock = Math.floor(rawStock);
+    const minStock = Math.floor(rawMin);
+    const nowIso = new Date().toISOString();
+    const author = `${req.user.name} (${getStaffRoleLabel(req.user)})`;
+    const itemRef = db.collection('inventoryItems').doc();
+    const itemDoc = {
+      scope,
+      name,
+      category,
+      sku,
+      unit,
+      currentStock,
+      minStock,
+      activeBatch,
+      nextExpirationDate,
+      active: true,
+      updatedAt: nowIso,
+      updatedBy: author,
+    };
+
+    await db.runTransaction(async (tx) => {
+      tx.set(itemRef, itemDoc);
+      if (currentStock > 0) {
+        const movRef = db.collection('inventoryMovements').doc();
+        tx.set(movRef, {
+          itemId: itemRef.id,
+          itemName: name,
+          scope,
+          type: 'entrada',
+          quantity: currentStock,
+          delta: currentStock,
+          previousStock: 0,
+          newStock: currentStock,
+          batchNumber: activeBatch,
+          expirationDate: nextExpirationDate,
+          encounterId: '',
+          appointmentId: '',
+          patientName: '',
+          reason: 'Stock inicial al crear artículo',
+          createdByEmail: req.user.email,
+          createdByName: req.user.name,
+          createdByRole: req.user.isAdmin ? 'admin' : req.user.role,
+          createdAt: nowIso,
+        });
+      }
+    });
+
+    return res.status(201).json({ item: { id: itemRef.id, ...itemDoc } });
+  } catch (err) {
+    console.error('Create inventory item error:', err);
+    return res.status(500).json({ error: 'No se pudo registrar el artículo en inventario.' });
+  }
+});
+
+app.patch('/api/inventory/items/:id', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const itemId = sanitizeText(req.params.id, 128);
+    const ref = db.collection('inventoryItems').doc(itemId);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Artículo no encontrado.' });
+    const current = snap.data();
+    if (!canAccessInventoryScope(req.user, current.scope)) {
+      return res.status(403).json({ error: 'No tienes permiso sobre esta bodega.' });
+    }
+
+    const patch = {
+      updatedAt: new Date().toISOString(),
+      updatedBy: `${req.user.name} (${getStaffRoleLabel(req.user)})`,
+    };
+    if (req.body?.name !== undefined) {
+      const name = sanitizeText(req.body.name, 120);
+      if (name.length < 2) return res.status(400).json({ error: 'Nombre inválido.' });
+      patch.name = name;
+    }
+    if (req.body?.category !== undefined && ALLOWED_INVENTORY_CATEGORIES.has(req.body.category)) {
+      patch.category = req.body.category;
+    }
+    if (req.body?.unit !== undefined && ALLOWED_INVENTORY_UNITS.has(req.body.unit)) {
+      patch.unit = req.body.unit;
+    }
+    if (req.body?.sku !== undefined) patch.sku = sanitizeText(req.body.sku, 40);
+    if (req.body?.minStock !== undefined) {
+      const rawMin = Number(req.body.minStock);
+      if (!Number.isFinite(rawMin) || rawMin < 0 || rawMin > 100_000) {
+        return res.status(400).json({ error: 'Stock mínimo inválido.' });
+      }
+      patch.minStock = Math.floor(rawMin);
+    }
+    if (req.body?.active !== undefined) patch.active = Boolean(req.body.active);
+
+    await ref.update(patch);
+    return res.json({ item: { id: itemId, ...current, ...patch } });
+  } catch (err) {
+    console.error('Update inventory item error:', err);
+    return res.status(500).json({ error: 'No se pudo actualizar el artículo.' });
+  }
+});
+
+app.get('/api/inventory/movements', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const itemId = sanitizeText(req.query?.itemId, 128);
+    let snap;
+    if (itemId) {
+      const itemSnap = await db.collection('inventoryItems').doc(itemId).get();
+      if (!itemSnap.exists) return res.status(404).json({ error: 'Artículo no encontrado.' });
+      if (!canAccessInventoryScope(req.user, itemSnap.data().scope)) {
+        return res.status(403).json({ error: 'No tienes acceso al Kardex de esta bodega.' });
+      }
+      snap = await db.collection('inventoryMovements').where('itemId', '==', itemId).limit(80).get();
+    } else if (req.user.isAdmin) {
+      snap = await db.collection('inventoryMovements').limit(100).get();
+    } else {
+      const allowedScopes = ['general', ...req.user.specialtyIds.slice(0, 9)];
+      snap = await db.collection('inventoryMovements').where('scope', 'in', allowedScopes).limit(100).get();
+    }
+
+    const movements = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    return res.json({ movements: movements.slice(0, 80) });
+  } catch (err) {
+    console.error('List inventory movements error:', err);
+    return res.status(500).json({ error: 'No se pudo cargar el Kardex.' });
+  }
+});
+
+app.post('/api/inventory/movements', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const itemId = sanitizeText(req.body?.itemId, 128);
+    const type = sanitizeText(req.body?.type, 30);
+    const rawQty = Number(req.body?.quantity);
+    const direction = req.body?.direction === 'in' ? 'in' : 'out';
+    const reason = sanitizeText(req.body?.reason, 240);
+    const batchNumber = sanitizeText(req.body?.batchNumber || '', 60);
+    const expirationDate = sanitizeText(req.body?.expirationDate || '', 10);
+    const encounterId = sanitizeText(req.body?.encounterId || '', 128);
+    const prescriptionItemId = sanitizeText(req.body?.prescriptionItemId || '', 64);
+    const appointmentId = sanitizeText(req.body?.appointmentId || '', 128);
+    const patientName = sanitizeText(req.body?.patientName || '', 120);
+    const idempotencyKey = sanitizeText(req.body?.idempotencyKey || '', 120).replace(/[^a-zA-Z0-9_-]/g, '');
+
+    if (!itemId || !ALLOWED_MOVEMENT_TYPES.has(type)) {
+      return res.status(400).json({ error: 'Artículo o tipo de movimiento inválido.' });
+    }
+    if (!Number.isFinite(rawQty) || rawQty <= 0 || rawQty > 100_000) {
+      return res.status(400).json({ error: 'La cantidad debe ser un número mayor a 0.' });
+    }
+    if (reason.length < 3) {
+      return res.status(400).json({ error: 'Indica brevemente el motivo del movimiento.' });
+    }
+    if (expirationDate && !DATE_RE.test(expirationDate)) {
+      return res.status(400).json({ error: 'Fecha de vencimiento inválida (YYYY-MM-DD).' });
+    }
+    if (type === 'ajuste' && !req.user.isAdmin && req.user.role === 'recepcion') {
+      return res.status(403).json({ error: 'Los ajustes manuales requieren rol de enfermería o médico.' });
+    }
+
+    const quantity = Math.floor(rawQty);
+    const delta = type === 'entrada' ? quantity : type === 'ajuste' ? (direction === 'in' ? quantity : -quantity) : -quantity;
+    const nowIso = new Date().toISOString();
+    const author = `${req.user.name} (${getStaffRoleLabel(req.user)})`;
+
+    const result = await db.runTransaction(async (tx) => {
+      if (idempotencyKey) {
+        const idemRef = db.collection('inventoryIdempotency').doc(idempotencyKey);
+        const idemSnap = await tx.get(idemRef);
+        if (idemSnap.exists) {
+          const prevMovId = idemSnap.data()?.movementId;
+          const prevMovSnap = prevMovId ? await tx.get(db.collection('inventoryMovements').doc(prevMovId)) : null;
+          return {
+            duplicate: true,
+            movement: prevMovSnap?.exists ? { id: prevMovSnap.id, ...prevMovSnap.data() } : null,
+            item: null,
+          };
+        }
+      }
+
+      const itemRef = db.collection('inventoryItems').doc(itemId);
+      const itemSnap = await tx.get(itemRef);
+      if (!itemSnap.exists) {
+        const err = new Error('Artículo de inventario no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const item = itemSnap.data();
+      if (!canAccessInventoryScope(req.user, item.scope)) {
+        const err = new Error('No tienes permiso para mover stock de esta bodega.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      const previousStock = Number(item.currentStock) || 0;
+      const newStock = previousStock + delta;
+      if (newStock < 0) {
+        const err = new Error(`Stock insuficiente: disponible ${previousStock} ${item.unit}(s), intentaste descontar ${quantity}.`);
+        err.statusCode = 409;
+        throw err;
+      }
+
+      let encSnap = null;
+      const encRef = encounterId && prescriptionItemId ? db.collection('clinicalEncounters').doc(encounterId) : null;
+      if (encRef) {
+        encSnap = await tx.get(encRef);
+      }
+
+      const itemPatch = {
+        currentStock: newStock,
+        updatedAt: nowIso,
+        updatedBy: author,
+      };
+      if (type === 'entrada') {
+        if (batchNumber) itemPatch.activeBatch = batchNumber;
+        if (expirationDate) {
+          if (!item.nextExpirationDate || expirationDate < item.nextExpirationDate) {
+            itemPatch.nextExpirationDate = expirationDate;
+          }
+        }
+      }
+
+      const movRef = db.collection('inventoryMovements').doc();
+      const movDoc = {
+        itemId,
+        itemName: item.name,
+        scope: item.scope,
+        type,
+        quantity,
+        delta,
+        previousStock,
+        newStock,
+        batchNumber: batchNumber || item.activeBatch || '',
+        expirationDate: expirationDate || item.nextExpirationDate || '',
+        encounterId,
+        appointmentId,
+        patientName,
+        reason,
+        idempotencyKey,
+        createdByEmail: req.user.email,
+        createdByName: req.user.name,
+        createdByRole: req.user.isAdmin ? 'admin' : req.user.role,
+        createdAt: nowIso,
+      };
+
+      tx.update(itemRef, itemPatch);
+      tx.set(movRef, movDoc);
+
+      if (idempotencyKey) {
+        tx.set(db.collection('inventoryIdempotency').doc(idempotencyKey), {
+          movementId: movRef.id,
+          createdAt: nowIso,
+        });
+      }
+
+      if (encRef && encSnap?.exists) {
+        const encData = encSnap.data();
+        if (canAccessSpecialty(req.user, encData.specialtyId) && Array.isArray(encData.prescriptions)) {
+          const nextRx = encData.prescriptions.map((p) =>
+            p.id === prescriptionItemId ? { ...p, dispensedMovementId: movRef.id } : p
+          );
+          tx.update(encRef, { prescriptions: nextRx, updatedAt: nowIso, updatedBy: author });
+        }
+      }
+
+      return {
+        duplicate: false,
+        item: { id: itemId, ...item, ...itemPatch },
+        movement: { id: movRef.id, ...movDoc },
+      };
+    });
+
+    return res.status(result.duplicate ? 200 : 201).json(result);
+  } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    console.error('Create inventory movement error:', err);
+    return res.status(500).json({ error: 'No se pudo registrar el movimiento en Kardex.' });
+  }
+});
+
+app.post('/api/inventory/movements/:id/reverse', requireAuth, requireStaff, async (req, res) => {
+  try {
+    if (!req.user.isAdmin && req.user.role === 'recepcion') {
+      return res.status(403).json({ error: 'Solo enfermería, el médico o administrador pueden anular movimientos.' });
+    }
+    const movementId = sanitizeText(req.params.id, 128);
+    const reason = sanitizeText(req.body?.reason, 240);
+    if (reason.length < 3) {
+      return res.status(400).json({ error: 'Indica el motivo de la anulación.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const author = `${req.user.name} (${getStaffRoleLabel(req.user)})`;
+
+    const result = await db.runTransaction(async (tx) => {
+      const movRef = db.collection('inventoryMovements').doc(movementId);
+      const movSnap = await tx.get(movRef);
+      if (!movSnap.exists) {
+        const err = new Error('Movimiento no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const orig = movSnap.data();
+      if (!canAccessInventoryScope(req.user, orig.scope)) {
+        const err = new Error('No tienes permiso para anular movimientos de esta bodega.');
+        err.statusCode = 403;
+        throw err;
+      }
+      if (orig.type === 'anulacion' || orig.reversedByMovementId) {
+        const err = new Error('Este movimiento ya fue anulado previamente.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const itemRef = db.collection('inventoryItems').doc(orig.itemId);
+      const itemSnap = await tx.get(itemRef);
+      if (!itemSnap.exists) {
+        const err = new Error('Artículo asociado no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const item = itemSnap.data();
+      const reverseDelta = -(Number(orig.delta) || 0);
+      const previousStock = Number(item.currentStock) || 0;
+      const newStock = previousStock + reverseDelta;
+      if (newStock < 0) {
+        const err = new Error(`No se puede anular: dejaría stock negativo (${newStock}).`);
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const revRef = db.collection('inventoryMovements').doc();
+      const revDoc = {
+        itemId: orig.itemId,
+        itemName: orig.itemName,
+        scope: orig.scope,
+        type: 'anulacion',
+        quantity: Math.abs(reverseDelta),
+        delta: reverseDelta,
+        previousStock,
+        newStock,
+        batchNumber: orig.batchNumber || '',
+        expirationDate: orig.expirationDate || '',
+        encounterId: orig.encounterId || '',
+        appointmentId: orig.appointmentId || '',
+        patientName: orig.patientName || '',
+        reason: `Anulación: ${reason}`,
+        reversalOfMovementId: movementId,
+        createdByEmail: req.user.email,
+        createdByName: req.user.name,
+        createdByRole: req.user.isAdmin ? 'admin' : req.user.role,
+        createdAt: nowIso,
+      };
+
+      tx.update(itemRef, { currentStock: newStock, updatedAt: nowIso, updatedBy: author });
+      tx.update(movRef, { reversedByMovementId: revRef.id });
+      tx.set(revRef, revDoc);
+
+      return {
+        item: { id: orig.itemId, ...item, currentStock: newStock, updatedAt: nowIso },
+        reversal: { id: revRef.id, ...revDoc },
+      };
+    });
+
+    return res.status(201).json(result);
+  } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    console.error('Reverse inventory movement error:', err);
+    return res.status(500).json({ error: 'No se pudo anular el movimiento.' });
   }
 });
 

@@ -83,3 +83,33 @@ export function buildDoctorApprovalWhatsAppUrl(
   const text = `Hola Doctor(a), hay una solicitud pendiente de aprobación en ${clinicSettings.clinicName || 'CitaMed'}:\n${summary}\n\nIngresa a Gestión → Equipo y Aprobaciones para revisarla.`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
+
+export function buildPrescriptionWhatsAppUrl(
+  patientPhone: string,
+  patientName: string,
+  doctorName: string,
+  specialtyName: string,
+  settings: ClinicSettings,
+  items: { medicationName: string; dose: string; frequency: string; duration: string; instructions: string }[],
+  patientInstructions?: string,
+  nextFollowUpDate?: string
+): string | null {
+  const digits = normalizeWhatsAppDigits(patientPhone);
+  if (!digits) return null;
+  const clinic = settings.clinicName || 'CitaMed';
+  const medLines = items
+    .filter((i) => i.medicationName.trim())
+    .map(
+      (i, idx) =>
+        `${idx + 1}. ${i.medicationName}${i.dose ? ` (${i.dose})` : ''} — ${[i.frequency, i.duration]
+          .filter(Boolean)
+          .join(' · ')}${i.instructions ? `\n   ${i.instructions}` : ''}`
+    )
+    .join('\n');
+  const notesLine = patientInstructions?.trim() ? `\n\nIndicaciones:\n${patientInstructions.trim()}` : '';
+  const followUpLine = nextFollowUpDate ? `\n\nPróximo control sugerido: ${formatLongDate(nextFollowUpDate)}` : '';
+  const text = `Hola ${patientName}, te compartimos tu receta e indicaciones de ${clinic} (${doctorName} · ${specialtyName}):\n\n${
+    medLines || 'Sin medicamentos indicados.'
+  }${notesLine}${followUpLine}`;
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}

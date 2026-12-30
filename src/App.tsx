@@ -16,10 +16,12 @@ import {
   Calendar,
   CalendarCheck2,
   CheckCircle2,
+  ClipboardList,
   LogIn,
   LogOut,
   Mail,
   MessageCircle,
+  Package,
   Phone,
   Settings,
   Shield,
@@ -51,9 +53,11 @@ import {
   CalendarConfirmModal,
   type PendingCalendarAction,
 } from './components/CalendarConfirmModal';
+import { ClinicalWorkspace } from './components/ClinicalWorkspace';
 import { CloseDayModal } from './components/CloseDayModal';
 import { DoctorDirectory } from './components/DoctorDirectory';
 import { DragDropCalendar } from './components/DragDropCalendar';
+import { InventoryPanel } from './components/InventoryPanel';
 import { PendingRequestsInbox } from './components/PendingRequestsInbox';
 import { RescheduleModal } from './components/RescheduleModal';
 import {
@@ -93,7 +97,7 @@ import {
   buildPatientWhatsAppConfirmationUrl,
 } from './utils/whatsapp';
 
-type ViewTab = 'agenda' | 'gestion';
+type ViewTab = 'agenda' | 'pacientes' | 'inventario' | 'gestion';
 
 const DEFAULT_CLINIC_SETTINGS: ClinicSettings = {
   clinicName: 'Consultorio CitaMed',
@@ -148,6 +152,7 @@ export function App() {
   } | null>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
   const [showCloseDayModal, setShowCloseDayModal] = useState(false);
+  const [clinicalAppointment, setClinicalAppointment] = useState<Appointment | null>(null);
 
   const [calendarConnected, setCalendarConnected] = useState(false);
   const [calendarAuthError, setCalendarAuthError] = useState<string | null>(null);
@@ -177,6 +182,8 @@ export function App() {
     ? 'Médico Director'
     : profile?.role === 'medico'
     ? 'Médico'
+    : profile?.role === 'enfermeria'
+    ? 'Enfermería / Asistente'
     : profile?.role === 'recepcion'
     ? 'Secretaria / Recepción'
     : 'Sin acceso interno';
@@ -675,6 +682,24 @@ export function App() {
                 )}
               </button>
               <button
+                id="nav-pacientes"
+                type="button"
+                className={`nav-tab ${activeTab === 'pacientes' ? 'active' : ''}`}
+                onClick={() => setActiveTab('pacientes')}
+              >
+                <ClipboardList size={16} />
+                Pacientes
+              </button>
+              <button
+                id="nav-inventario"
+                type="button"
+                className={`nav-tab ${activeTab === 'inventario' ? 'active' : ''}`}
+                onClick={() => setActiveTab('inventario')}
+              >
+                <Package size={16} />
+                Inventario
+              </button>
+              <button
                 id="nav-gestion"
                 type="button"
                 className={`nav-tab ${activeTab === 'gestion' ? 'active' : ''}`}
@@ -885,6 +910,14 @@ export function App() {
               }
               onOpenRescheduleModal={(appt) => setRescheduleTarget(appt)}
               onOpenCloseDay={isStaff ? () => setShowCloseDayModal(true) : undefined}
+              onOpenClinicalChart={
+                isStaff
+                  ? (appt) => {
+                      setClinicalAppointment(appt);
+                      setActiveTab('pacientes');
+                    }
+                  : undefined
+              }
               onUpdateAppointment={
                 isStaff
                   ? async (id, payload) => {
@@ -900,6 +933,58 @@ export function App() {
               }
               onRequestCalendarSync={isStaff ? queueCalendarSyncAction : undefined}
               onRequestCalendarDelete={isStaff ? queueCalendarDeleteAction : undefined}
+            />
+          </>
+        )}
+
+        {activeTab === 'pacientes' && profile?.isStaff && (
+          <>
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">Fichas Clínicas y Pacientes</h1>
+                <p className="page-subtitle">
+                  Documentación de ingreso, triaje de enfermería, nota privada exclusiva del médico, recetas imprimibles, exámenes y seguimiento.
+                </p>
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => setActiveTab('agenda')}>
+                <Calendar size={16} /> Volver al calendario
+              </button>
+            </div>
+            <ClinicalWorkspace
+              profile={profile}
+              clinicSettings={clinicSettings}
+              visibleSpecialties={visibleSpecialties}
+              initialAppointment={clinicalAppointment}
+              onClearInitialAppointment={() => setClinicalAppointment(null)}
+              onScheduleFollowUp={(spec, suggestedDate) => {
+                setSelectedSpecialtyId(spec.id);
+                setSelectedDate(suggestedDate);
+                setCalendarMode('day');
+                setActiveTab('agenda');
+                showToast('success', `Calendario posicionado en ${suggestedDate} para agendar el control con ${spec.doctorName}.`);
+              }}
+              onNotify={(type, msg) => showToast(type, msg)}
+            />
+          </>
+        )}
+
+        {activeTab === 'inventario' && profile?.isStaff && (
+          <>
+            <div className="page-header">
+              <div>
+                <h1 className="page-title">Inventario y Kardex</h1>
+                <p className="page-subtitle">
+                  Control mixto (bodega general del consultorio e inventario privado por especialidad), alertas de stock bajo, vencimientos y Kardex auditable.
+                </p>
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => setActiveTab('agenda')}>
+                <Calendar size={16} /> Volver al calendario
+              </button>
+            </div>
+            <InventoryPanel
+              profile={profile}
+              visibleSpecialties={visibleSpecialties}
+              onNotify={(type, msg) => showToast(type, msg)}
             />
           </>
         )}

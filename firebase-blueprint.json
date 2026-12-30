@@ -48,7 +48,7 @@
       "properties": {
         "email": { "type": "string", "maxLength": 160 },
         "name": { "type": "string", "maxLength": 100 },
-        "role": { "type": "string", "pattern": "^(recepcion|medico)$" },
+        "role": { "type": "string", "pattern": "^(recepcion|enfermeria|medico)$" },
         "specialtyIds": {
           "type": "array",
           "items": { "type": "string" }
@@ -72,7 +72,7 @@
     },
     "AccessRequest": {
       "title": "Solicitud Crítica de Equipo",
-      "description": "Propuesta creada por una secretaria o médico para agregar/quitar secretarias o dar de alta un nuevo doctor/especialidad, pendiente de aprobación informada.",
+      "description": "Propuesta creada por una secretaria, enfermera o médico para agregar/quitar personal o dar de alta un nuevo doctor/especialidad, pendiente de aprobación informada.",
       "type": "object",
       "properties": {
         "type": {
@@ -85,10 +85,10 @@
         },
         "requestedByEmail": { "type": "string", "maxLength": 160 },
         "requestedByName": { "type": "string", "maxLength": 100 },
-        "requestedByRole": { "type": "string", "pattern": "^(recepcion|medico|admin)$" },
+        "requestedByRole": { "type": "string", "pattern": "^(recepcion|enfermeria|medico|admin)$" },
         "targetEmail": { "type": "string", "maxLength": 160 },
         "targetName": { "type": "string", "maxLength": 100 },
-        "targetRole": { "type": "string", "pattern": "^(recepcion|medico)$" },
+        "targetRole": { "type": "string", "pattern": "^(recepcion|enfermeria|medico)$" },
         "targetSpecialtyIds": {
           "type": "array",
           "items": { "type": "string" }

@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model (CitaMed v3)
+// Assumed Data Model (CitaMed v4)
 // ===============================================================
 //
 // This security rules file assumes the following Firestore collections
@@ -39,7 +39,7 @@ rules_version = '2';
 //    Fields:
 //      - email: string (required, lowercase, 1..160 chars, equals staffEmail)
 //      - name: string (required, 1..100 chars)
-//      - role: string (required, 'recepcion' | 'medico')
+//      - role: string (required, 'recepcion' | 'enfermeria' | 'medico')
 //      - specialtyIds: list<string> (required, specialties assigned to this staff member)
 //      - canApproveClinicChanges: bool (required, allows medico director governance)
 //      - active: bool (required)
@@ -56,10 +56,10 @@ rules_version = '2';
 //      - status: string (required, 'pendiente' | 'aprobada' | 'rechazada')
 //      - requestedByEmail: string (required, lowercase, 1..160 chars)
 //      - requestedByName: string (required, 1..100 chars)
-//      - requestedByRole: string (required, 'recepcion' | 'medico' | 'admin')
+//      - requestedByRole: string (required, 'recepcion' | 'enfermeria' | 'medico' | 'admin')
 //      - targetEmail: string (optional, 0..160 chars)
 //      - targetName: string (optional, 0..100 chars)
-//      - targetRole: string (optional, 'recepcion' | 'medico')
+//      - targetRole: string (optional, 'recepcion' | 'enfermeria' | 'medico')
 //      - targetSpecialtyIds: list<string> (required)
 //      - specialtyPayload: map (optional)
 //      - reason: string (required, 1..300 chars)
@@ -114,19 +114,59 @@ rules_version = '2';
 //      - createdAt: string (required, ISO-8601 timestamp)
 //      - updatedAt: string (required, ISO-8601 timestamp)
 //
+// 7. Collection: /patients/{patientId} (CitaMed v4)
+//    Document ID: server-generated patient chart ID
+//    Private clinical patient records containing PII, strictly isolated by specialtyId.
+//    Managed EXCLUSIVELY via server.js Admin SDK.
+//    Required scoping field: specialtyId (string)
+//
+// 8. Collection: /clinicalEncounters/{encounterId} (CitaMed v4)
+//    Document ID: server-generated encounter ID
+//    Clinical encounter records (vitals, diagnoses, plans), isolated by specialtyId.
+//    Managed EXCLUSIVELY via server.js Admin SDK.
+//    Required scoping field: specialtyId (string)
+//
+// 9. Collection: /clinicalPrivateNotes/{encounterId} (CitaMed v4)
+//    Document ID: matches encounterId
+//    STRICT DOCTOR-ONLY confidential clinical notes. Neither 'recepcion' nor 'enfermeria' may read.
+//    Managed EXCLUSIVELY via server.js Admin SDK.
+//    Required scoping field: specialtyId (string)
+//
+// 10. Collection: /inventoryItems/{itemId} (CitaMed v4)
+//     Document ID: server-generated inventory item ID
+//     Clinic inventory catalog (general or specialty-scoped Kardex).
+//     Managed EXCLUSIVELY via server.js Admin SDK.
+//     Required scoping field: scope ('general' | specialtyId)
+//
+// 11. Collection: /inventoryMovements/{movementId} (CitaMed v4)
+//     Document ID: server-generated inventory movement ID
+//     Immutable Kardex movement ledger (general or specialty-scoped).
+//     Managed EXCLUSIVELY via server.js Admin SDK.
+//     Required scoping field: scope ('general' | specialtyId)
+//
+// 12. Collection: /inventoryIdempotency/{key} (CitaMed v4)
+//     Document ID: idempotency key
+//     Server-only internal lock table. Zero client access.
+//
 // ===============================================================
-// Access Matrix (CitaMed v3)
+// Access Matrix (CitaMed v4)
 // ===============================================================
 //
-// | Collection        | Public (no login)    | Active Reception/Medico (/staff)               | Medico Director (canApproveClinicChanges) | Admin Master (kevcordon5@gmail.com)    |
-// |-------------------|----------------------|------------------------------------------------|-------------------------------------------|----------------------------------------|
-// | /clinicSettings   | get ('default' only) | get ('default' only)                           | get ('default' only)                      | get ('default' only; writes via Admin) |
-// | /specialties      | get, list            | get, list                                      | get, list                                 | get, list, create, update, delete      |
-// | /staff            | DENY                 | get (own email; medico: overlapping specialty) | get (own / overlapping specialty)         | get, list (writes via Admin SDK only)  |
-// | /accessRequests   | DENY                 | get, list (requester or medico w/ overlap)     | get, list (all requests)                  | get, list (writes via Admin SDK only)  |
-// | /slotAvailability | get, list            | get, list (writes via Admin SDK only)          | get, list (writes via Admin SDK only)     | get, list (writes via Admin SDK only)  |
-// | /appointments     | DENY                 | get, list (strictly scoped by specialtyIds)    | get, list (strictly scoped by specialtyIds)| get, list (writes via Admin SDK only) |
-// | /{document=**}    | DENY                 | DENY                                           | DENY                                      | DENY                                   |
+// | Collection            | Public (no login)    | Active Recepcion/Enfermeria/Medico (/staff)        | Medico Director (canApproveClinicChanges) | Admin Master (kevcordon5@gmail.com)    |
+// |-----------------------|----------------------|----------------------------------------------------|-------------------------------------------|----------------------------------------|
+// | /clinicSettings       | get ('default' only) | get ('default' only)                               | get ('default' only)                      | get ('default' only; writes via Admin) |
+// | /specialties          | get, list            | get, list                                          | get, list                                 | get, list, create, update, delete      |
+// | /staff                | DENY                 | get (own email; medico: overlapping specialty)     | get (own / overlapping specialty)         | get, list (writes via Admin SDK only)  |
+// | /accessRequests       | DENY                 | get, list (requester or medico w/ overlap)         | get, list (all requests)                  | get, list (writes via Admin SDK only)  |
+// | /slotAvailability     | get, list            | get, list (writes via Admin SDK only)              | get, list (writes via Admin SDK only)     | get, list (writes via Admin SDK only)  |
+// | /appointments         | DENY                 | get, list (strictly scoped by specialtyIds)        | get, list (strictly scoped by specialtyIds)| get, list (writes via Admin SDK only) |
+// | /patients             | DENY                 | get, list (strictly scoped by specialtyIds)        | get, list (strictly scoped by specialtyIds)| get, list (writes via Admin SDK only) |
+// | /clinicalEncounters   | DENY                 | get, list (strictly scoped by specialtyIds)        | get, list (strictly scoped by specialtyIds)| get, list (writes via Admin SDK only) |
+// | /clinicalPrivateNotes | DENY                 | get, list (medico ONLY, scoped by specialtyIds)    | get, list (medico scoped by specialtyIds) | get, list (writes via Admin SDK only)  |
+// | /inventoryItems       | DENY                 | get, list ('general' active staff or specialtyIds) | get, list ('general' or specialtyIds)     | get, list (writes via Admin SDK only)  |
+// | /inventoryMovements   | DENY                 | get, list ('general' active staff or specialtyIds) | get, list ('general' or specialtyIds)     | get, list (writes via Admin SDK only)  |
+// | /inventoryIdempotency | DENY                 | DENY                                               | DENY                                      | DENY                                   |
+// | /{document=**}        | DENY                 | DENY                                               | DENY                                      | DENY                                   |
 //
 // ===============================================================
 
@@ -171,15 +211,36 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/staff/$(callerEmail())).data;
     }
 
-    // Verify the caller is active reception or medico staff assigned to specialtyId.
+    // Verify the caller is active recepcion, enfermeria, or medico staff assigned to specialtyId.
     function hasStaffAccessToSpecialty(specialtyId) {
-      return hasStaffDoc() &&
+      return hasVerifiedEmail() &&
+             hasStaffDoc() &&
              specialtyId is string &&
-             staffData().active == true &&
-             staffData().role in ['recepcion', 'medico'] &&
+             staffData().get('active', false) == true &&
+             staffData().get('role', '') in ['recepcion', 'enfermeria', 'medico'] &&
              'specialtyIds' in staffData() &&
              staffData().specialtyIds is list &&
              specialtyId in staffData().specialtyIds;
+    }
+
+    // Verify the caller is an active medico assigned to specialtyId (strict doctor-only access).
+    function isDoctorForSpecialty(specialtyId) {
+      return hasVerifiedEmail() &&
+             hasStaffDoc() &&
+             specialtyId is string &&
+             staffData().get('active', false) == true &&
+             staffData().get('role', '') == 'medico' &&
+             'specialtyIds' in staffData() &&
+             staffData().specialtyIds is list &&
+             specialtyId in staffData().specialtyIds;
+    }
+
+    // Verify the caller is an active clinic staff member (recepcion, enfermeria, or medico).
+    function isActiveStaff() {
+      return hasVerifiedEmail() &&
+             hasStaffDoc() &&
+             staffData().get('active', false) == true &&
+             staffData().get('role', '') in ['recepcion', 'enfermeria', 'medico'];
     }
 
     // Verify the caller is an active Medico Director authorized to approve clinic-wide changes.
@@ -332,7 +393,8 @@ service cloud.firestore {
     // or an active medico whose specialtyIds overlap with resource.data.targetSpecialtyIds.
     match /accessRequests/{requestId} {
       allow get, list: if isAdmin() ||
-                          (hasVerifiedEmail() &&
+                          (resource != null &&
+                           hasVerifiedEmail() &&
                            (('requestedByEmail' in resource.data &&
                              resource.data.requestedByEmail == callerEmail()) ||
                             isClinicApprover() ||
@@ -369,9 +431,75 @@ service cloud.firestore {
     // Client writes are completely disabled; managed via server.js Admin SDK transactions.
     match /appointments/{appointmentId} {
       allow get, list: if isAdmin() ||
-                          ('specialtyId' in resource.data &&
+                          (resource != null &&
+                           'specialtyId' in resource.data &&
                            hasStaffAccessToSpecialty(resource.data.specialtyId));
       allow create, update, delete: if false;
+    }
+
+    // ===============================================================
+    // CitaMed v4 Collections (Clinical Charts & Mixed Inventory Kardex)
+    // ===============================================================
+
+    // Private clinical patient charts containing PII.
+    // Strictly isolated to Admin Master or active staff assigned to specialtyId.
+    // Client writes are completely disabled; managed via server.js Admin SDK.
+    match /patients/{patientId} {
+      allow get, list: if isAdmin() ||
+                          (resource != null &&
+                           'specialtyId' in resource.data &&
+                           hasStaffAccessToSpecialty(resource.data.specialtyId));
+      allow create, update, delete: if false;
+    }
+
+    // Clinical encounters (vitals, diagnoses, plans) isolated by specialtyId.
+    // Client writes are completely disabled; managed via server.js Admin SDK.
+    match /clinicalEncounters/{encounterId} {
+      allow get, list: if isAdmin() ||
+                          (resource != null &&
+                           'specialtyId' in resource.data &&
+                           hasStaffAccessToSpecialty(resource.data.specialtyId));
+      allow create, update, delete: if false;
+    }
+
+    // STRICT DOCTOR-ONLY confidential clinical notes.
+    // Neither 'recepcion' nor 'enfermeria' may read this collection.
+    // Client writes are completely disabled; managed via server.js Admin SDK.
+    match /clinicalPrivateNotes/{encounterId} {
+      allow get, list: if isAdmin() ||
+                          (resource != null &&
+                           'specialtyId' in resource.data &&
+                           isDoctorForSpecialty(resource.data.specialtyId));
+      allow create, update, delete: if false;
+    }
+
+    // Clinic inventory items (mixed general + specialty-scoped Kardex).
+    // 'general' scope readable by any active staff; specialty scope isolated by specialtyIds.
+    // Client writes are completely disabled; managed via server.js Admin SDK.
+    match /inventoryItems/{itemId} {
+      allow get, list: if isAdmin() ||
+                          (resource != null &&
+                           'scope' in resource.data &&
+                           ((resource.data.scope == 'general' && isActiveStaff()) ||
+                            hasStaffAccessToSpecialty(resource.data.scope)));
+      allow create, update, delete: if false;
+    }
+
+    // Immutable inventory Kardex movement ledger (mixed general + specialty-scoped).
+    // 'general' scope readable by any active staff; specialty scope isolated by specialtyIds.
+    // Client writes are completely disabled; managed via server.js Admin SDK.
+    match /inventoryMovements/{movementId} {
+      allow get, list: if isAdmin() ||
+                          (resource != null &&
+                           'scope' in resource.data &&
+                           ((resource.data.scope == 'general' && isActiveStaff()) ||
+                            hasStaffAccessToSpecialty(resource.data.scope)));
+      allow create, update, delete: if false;
+    }
+
+    // Server-only internal idempotency lock table for inventory transactions.
+    match /inventoryIdempotency/{key} {
+      allow read, write: if false;
     }
 
     // Explicit default-deny fallback for all unmatched paths and subcollections.
