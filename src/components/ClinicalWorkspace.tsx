@@ -14,6 +14,7 @@ import {
   Save,
   Search,
   Trash2,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -27,6 +28,7 @@ import {
   updateClinicalEncounter,
   updateClinicalPatient,
 } from '../api';
+import { uploadExamFileToDrive } from '../services/googleDrive';
 import type {
   Appointment,
   ClinicalEncounter,
@@ -43,6 +45,7 @@ import type {
 } from '../types';
 import { getTodayIso } from '../utils/schedule';
 import { PrescriptionPrintModal } from './PrescriptionPrintModal';
+import { VitalsChart } from './VitalsChart';
 
 interface ClinicalWorkspaceProps {
   profile: UserProfile;
@@ -719,6 +722,9 @@ export function ClinicalWorkspace({
                       <Save size={15} /> {saving ? 'Guardando...' : activeEncounterId ? 'Actualizar triaje' : 'Guardar nueva atención'}
                     </button>
                   </div>
+                  <div style={{ marginTop: '0.5rem' }}>
+                    <VitalsChart encounters={encounters} />
+                  </div>
                 </div>
               )}
 
@@ -864,7 +870,47 @@ export function ClinicalWorkspace({
                               <input className="input" disabled={!isClinical} placeholder="Resumen de resultado" value={ex.resultSummary} onChange={(e) => setExams((prev) => prev.map((x, i) => (i === idx ? { ...x, resultSummary: e.target.value } : x)))} />
                               <input className="input" disabled={!isClinical} placeholder="Enlace externo opcional (https://...)" value={ex.externalUrl || ''} onChange={(e) => setExams((prev) => prev.map((x, i) => (i === idx ? { ...x, externalUrl: e.target.value } : x)))} />
                             </div>
-                            <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.4rem' }}>
+                            <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                              {isClinical && (
+                                <label
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ cursor: 'pointer', marginBottom: 0 }}
+                                  title="Subir archivo PDF o imagen a tu Google Drive (máx. 10 MB)"
+                                >
+                                  <Upload size={12} /> Subir a Drive
+                                  <input
+                                    type="file"
+                                    accept=".pdf,image/*,.doc,.docx"
+                                    style={{ display: 'none' }}
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (!file) return;
+                                      try {
+                                        onNotify('success', `Subiendo "${file.name}" a Google Drive...`);
+                                        const uploaded = await uploadExamFileToDrive(file, ex.examType || 'Examen');
+                                        setExams((prev) =>
+                                          prev.map((x, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...x,
+                                                  externalUrl: uploaded.webViewLink,
+                                                  status: x.status === 'solicitado' ? 'realizado' : x.status,
+                                                }
+                                              : x
+                                          )
+                                        );
+                                        onNotify('success', `Archivo subido a Google Drive. Guarda la atención para conservar el enlace.`);
+                                      } catch (err) {
+                                        onNotify(
+                                          'error',
+                                          err instanceof Error ? err.message : 'No se pudo subir el archivo a Google Drive.'
+                                        );
+                                      }
+                                    }}
+                                  />
+                                </label>
+                              )}
                               {ex.externalUrl && (
                                 <a href={ex.externalUrl} target="_blank" rel="noopener noreferrer" className="btn btn-secondary btn-sm">
                                   <ExternalLink size={12} /> Ver resultado

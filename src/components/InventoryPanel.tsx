@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowDownCircle,
   ArrowUpCircle,
+  Download,
+  FileSpreadsheet,
   History,
   Package,
   Plus,
@@ -16,6 +18,7 @@ import {
   listInventoryMovements,
   reverseInventoryMovement,
 } from '../api';
+import { downloadRowsAsCsv, exportRowsAsGoogleSheet } from '../services/googleDrive';
 import type {
   InventoryCategory,
   InventoryItem,
@@ -216,6 +219,63 @@ export function InventoryPanel({ profile, visibleSpecialties, onNotify }: Invent
 
   const [reverseTarget, setReverseTarget] = useState<InventoryMovement | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  function buildInventoryExportData() {
+    const headers = [
+      'SKU',
+      'Nombre',
+      'Categoría',
+      'Bodega',
+      'Stock actual',
+      'Stock mínimo',
+      'Unidad',
+      'Lote',
+      'Vencimiento',
+      'Estado',
+    ];
+    const rows = filteredItems.map((it) => [
+      it.sku || '',
+      it.name,
+      it.category,
+      it.scope === 'general' ? 'General' : it.scope,
+      it.currentStock,
+      it.minStock,
+      it.unit,
+      it.activeBatch || '',
+      it.nextExpirationDate || '',
+      it.currentStock <= it.minStock ? 'Stock bajo' : 'OK',
+    ]);
+    return { headers, rows };
+  }
+
+  async function handleExportSheets() {
+    if (filteredItems.length === 0) {
+      onNotify('error', 'No hay artículos para exportar.');
+      return;
+    }
+    setExporting(true);
+    try {
+      const { headers, rows } = buildInventoryExportData();
+      const file = await exportRowsAsGoogleSheet(`CitaMed Inventario ${getTodayIso()}`, headers, rows);
+      onNotify('success', `Inventario exportado a Google Sheets: ${file.name}`);
+      window.open(file.webViewLink, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'No se pudo exportar a Google Sheets.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function handleExportCsv() {
+    if (filteredItems.length === 0) {
+      onNotify('error', 'No hay artículos para descargar.');
+      return;
+    }
+    const { headers, rows } = buildInventoryExportData();
+    downloadRowsAsCsv(`citamed-inventario-${getTodayIso()}.csv`, headers, rows);
+    onNotify('success', 'Archivo CSV descargado.');
+  }
 
   async function confirmReverse(e: React.FormEvent) {
     e.preventDefault();
@@ -260,7 +320,7 @@ export function InventoryPanel({ profile, visibleSpecialties, onNotify }: Invent
       </div>
 
       <div className="card">
-        <div className="batch-bar" style={{ alignItems: 'flex-end' }}>
+        <div className="batch-bar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <div className="field-group" style={{ minWidth: 190 }}>
             <label htmlFor="inv-scope" className="field-label">Bodega</label>
             <select id="inv-scope" className="select" value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)}>
@@ -282,9 +342,29 @@ export function InventoryPanel({ profile, visibleSpecialties, onNotify }: Invent
               placeholder="Ej. Amoxicilina, jeringa, lote..."
             />
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => setShowNewModal(true)}>
-            <Plus size={16} /> Nuevo artículo
-          </button>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={exporting || filteredItems.length === 0}
+              onClick={() => void handleExportSheets()}
+              title="Exportar vista actual a una hoja de cálculo en Google Drive"
+            >
+              <FileSpreadsheet size={15} /> {exporting ? 'Exportando...' : 'Sheets'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={filteredItems.length === 0}
+              onClick={handleExportCsv}
+              title="Descargar inventario como CSV"
+            >
+              <Download size={15} /> CSV
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => setShowNewModal(true)}>
+              <Plus size={16} /> Nuevo artículo
+            </button>
+          </div>
         </div>
 
         <div className="admin-status-bar" style={{ marginBottom: '1rem' }}>

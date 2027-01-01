@@ -17,6 +17,7 @@ const ADMIN_EMAIL = 'kevcordon5@gmail.com';
 const ALLOWED_STATUSES = new Set(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada']);
 const ALLOWED_RECURRENCES = new Set(['unica', 'semanal', 'quincenal', 'mensual']);
 const ALLOWED_CHANNELS = new Set(['web', 'llamada', 'whatsapp', 'presencial']);
+const ALLOWED_MODALITIES = new Set(['presencial', 'videoconsulta']);
 const ALLOWED_STAFF_ROLES = new Set(['recepcion', 'enfermeria', 'medico']);
 const ALLOWED_REQUEST_TYPES = new Set(['add_staff', 'remove_staff', 'add_doctor', 'update_specialty']);
 const ALLOWED_ENCOUNTER_STATUSES = new Set(['en_triaje', 'en_consulta', 'finalizada']);
@@ -534,6 +535,7 @@ async function createAppointmentsTransactional({
   occurrences,
   skipConflicts,
   notesAuthor,
+  modality = 'presencial',
 }) {
   const specSnap = await db.collection('specialties').doc(specialtyId).get();
   if (!specSnap.exists) {
@@ -626,6 +628,8 @@ async function createAppointmentsTransactional({
         occurrenceIndex: idx + 1,
         occurrenceTotal: totalCreated,
         rescheduledFrom: '',
+        modality: ALLOWED_MODALITIES.has(modality) ? modality : 'presencial',
+        meetUrl: '',
         googleCalendarEventId: '',
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -705,6 +709,7 @@ app.post('/api/public/appointments', async (req, res) => {
     const patientPhone = sanitizeText(req.body?.patientPhone, 30);
     const patientEmail = normalizeEmail(req.body?.patientEmail);
     const reason = sanitizeText(req.body?.reason, 300);
+    const modality = ALLOWED_MODALITIES.has(req.body?.modality) ? req.body.modality : 'presencial';
     const recurrence = ALLOWED_RECURRENCES.has(req.body?.recurrence) ? req.body.recurrence : 'unica';
     const rawOccurrences = Number(req.body?.occurrences ?? 1);
     const occurrences = recurrence === 'unica' ? 1 : Math.max(2, Math.min(8, Math.floor(rawOccurrences || 2)));
@@ -746,6 +751,7 @@ app.post('/api/public/appointments', async (req, res) => {
       occurrences,
       skipConflicts: false,
       notesAuthor: '',
+      modality,
     });
 
     const primary = txResult.created[0];
@@ -757,6 +763,7 @@ app.post('/api/public/appointments', async (req, res) => {
         date: primary.date,
         time: primary.time,
         status: primary.status,
+        modality: primary.modality,
         occurrenceTotal: primary.occurrenceTotal,
       },
     });
@@ -790,6 +797,7 @@ app.post('/api/appointments', requireAuth, requireStaff, async (req, res) => {
     const reason = sanitizeText(req.body?.reason, 300);
     const adminNotes = sanitizeText(req.body?.adminNotes, 400);
     const bookingChannel = ALLOWED_CHANNELS.has(req.body?.bookingChannel) ? req.body.bookingChannel : 'llamada';
+    const modality = ALLOWED_MODALITIES.has(req.body?.modality) ? req.body.modality : 'presencial';
     const recurrence = ALLOWED_RECURRENCES.has(req.body?.recurrence) ? req.body.recurrence : 'unica';
     const rawOccurrences = Number(req.body?.occurrences ?? 1);
     const occurrences = recurrence === 'unica' ? 1 : Math.max(2, Math.min(12, Math.floor(rawOccurrences || 2)));
@@ -828,6 +836,7 @@ app.post('/api/appointments', requireAuth, requireStaff, async (req, res) => {
       bookedByRole,
       bookedByEmail: req.user.email,
       bookingChannel,
+      modality,
       initialStatus: 'confirmada',
       recurrence,
       occurrences,
@@ -1094,12 +1103,14 @@ app.patch('/api/appointments/:id/reschedule', requireAuth, requireStaff, async (
   }
 });
 
-// Save Google Calendar event ID on appointment(s)
+// Save Google Calendar event ID (and optional Google Meet URL) on appointment(s)
 app.patch('/api/appointments/:id/calendar-link', requireAuth, requireStaff, async (req, res) => {
   try {
     const appointmentId = sanitizeText(req.params.id, 128);
     const eventId = sanitizeText(req.body?.googleCalendarEventId ?? '', 180);
     const applyToSeries = Boolean(req.body?.applyToSeries);
+    const rawMeetUrl = typeof req.body?.meetUrl === 'string' ? req.body.meetUrl.trim() : '';
+    const meetUrl = rawMeetUrl ? sanitizeSafeUrl(rawMeetUrl) : undefined;
 
     const apptRef = db.collection('appointments').doc(appointmentId);
     const snap = await apptRef.get();
@@ -1112,6 +1123,11 @@ app.patch('/api/appointments/:id/calendar-link', requireAuth, requireStaff, asyn
     }
 
     const nowIso = new Date().toISOString();
+    const patch = {
+      googleCalendarEventId: eventId,
+      updatedAt: nowIso,
+      ...(meetUrl !== undefined ? { meetUrl } : {}),
+    };
     if (applyToSeries && appt.seriesId) {
       const seriesSnap = await db
         .collection('appointments')
@@ -1121,15 +1137,15 @@ app.patch('/api/appointments/:id/calendar-link', requireAuth, requireStaff, asyn
       const batch = db.batch();
       for (const docSnap of seriesSnap.docs) {
         if (canAccessSpecialty(req.user, docSnap.data().specialtyId)) {
-          batch.update(docSnap.ref, { googleCalendarEventId: eventId, updatedAt: nowIso });
+          batch.update(docSnap.ref, patch);
         }
       }
       await batch.commit();
     } else {
-      await apptRef.update({ googleCalendarEventId: eventId, updatedAt: nowIso });
+      await apptRef.update(patch);
     }
 
-    return res.json({ ok: true, googleCalendarEventId: eventId });
+    return res.json({ ok: true, googleCalendarEventId: eventId, ...(meetUrl !== undefined ? { meetUrl } : {}) });
   } catch (err) {
     console.error('Calendar link update error:', err);
     return res.status(500).json({ error: 'No se pudo guardar el vínculo con Google Calendar.' });

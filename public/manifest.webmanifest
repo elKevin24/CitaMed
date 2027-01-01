@@ -1,0 +1,19 @@
+{
+  "name": "CitaMed — Gestión de Citas Médicas",
+  "short_name": "CitaMed",
+  "description": "Agenda médica en tiempo real, ficha clínica, triaje, inventario Kardex y sincronización con Google Workspace.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f8f9",
+  "theme_color": "#0f766e",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

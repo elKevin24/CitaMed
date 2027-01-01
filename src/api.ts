@@ -3,6 +3,7 @@ import type {
   AccessRequest,
   AccessRequestType,
   Appointment,
+  AppointmentModality,
   AppointmentStatus,
   BookingChannel,
   ClinicalEncounter,
@@ -82,6 +83,7 @@ export async function createPublicAppointmentRequest(payload: {
   patientPhone: string;
   patientEmail?: string;
   reason: string;
+  modality?: AppointmentModality;
   recurrence?: RecurrenceType;
   occurrences?: number;
 }): Promise<{
@@ -92,6 +94,7 @@ export async function createPublicAppointmentRequest(payload: {
     date: string;
     time: string;
     status: string;
+    modality?: AppointmentModality;
     occurrenceTotal: number;
   };
 }> {
@@ -113,6 +116,7 @@ export async function createAppointment(payload: {
   reason: string;
   adminNotes?: string;
   bookingChannel?: BookingChannel;
+  modality?: AppointmentModality;
   recurrence?: RecurrenceType;
   occurrences?: number;
   skipConflicts?: boolean;
@@ -161,13 +165,18 @@ export async function rescheduleAppointment(
 export async function saveCalendarEventLink(
   appointmentId: string,
   googleCalendarEventId: string,
-  applyToSeries = false
+  applyToSeries = false,
+  meetUrl?: string
 ): Promise<void> {
   const headers = await getAuthHeaders();
   const res = await fetch(`/api/appointments/${encodeURIComponent(appointmentId)}/calendar-link`, {
     method: 'PATCH',
     headers,
-    body: JSON.stringify({ googleCalendarEventId, applyToSeries }),
+    body: JSON.stringify({
+      googleCalendarEventId,
+      applyToSeries,
+      ...(meetUrl ? { meetUrl } : {}),
+    }),
   });
   await parseResponse<{ ok: boolean }>(res);
 }

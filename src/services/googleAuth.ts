@@ -25,6 +25,7 @@ declare global {
 }
 
 export const SCOPES: string[] = ['https://www.googleapis.com/auth/calendar.events'];
+export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
 const PLACEHOLDER_CLIENT_ID = 'YOUR_CLIENT_ID.apps.googleusercontent.com';
 const DEFAULT_EXPIRY_S = 3599;
@@ -39,6 +40,14 @@ let cachedAccessToken: string | null = null;
 let tokenExpiryTime: number | null = null;
 let pendingResolve: ((token: string) => void) | null = null;
 let pendingReject: ((err: Error) => void) | null = null;
+
+// Separate incremental scope client for Google Drive / Sheets exports (`drive.file` only)
+let driveTokenClient: { requestAccessToken: (cfg?: { prompt?: string }) => void } | null = null;
+let cachedDriveToken: string | null = null;
+let driveTokenExpiryTime: number | null = null;
+let driveInFlight: Promise<string> | null = null;
+let drivePendingResolve: ((token: string) => void) | null = null;
+let drivePendingReject: ((err: Error) => void) | null = null;
 
 export function resolveClientId(): string {
   return (
@@ -91,16 +100,22 @@ export function hasValidAccessToken(): boolean {
 
 export function clearAccessToken(): void {
   cachedAccessToken = tokenExpiryTime = null;
+  cachedDriveToken = driveTokenExpiryTime = null;
   const reject = pendingReject;
   pendingResolve = pendingReject = inFlightRequest = null;
   reject?.(new Error('Authentication cleared'));
+  const dReject = drivePendingReject;
+  drivePendingResolve = drivePendingReject = driveInFlight = null;
+  dReject?.(new Error('Authentication cleared'));
 }
 
 export function revokeAccessToken(): void {
   const token = cachedAccessToken;
+  const dToken = cachedDriveToken;
   clearAccessToken();
-  if (token && typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
-    window.google.accounts.oauth2.revoke(token, () => {});
+  if (typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
+    if (token) window.google.accounts.oauth2.revoke(token, () => {});
+    if (dToken && dToken !== token) window.google.accounts.oauth2.revoke(dToken, () => {});
   }
 }
 
@@ -149,6 +164,78 @@ export async function getAccessToken(
     }
   });
   return inFlightRequest;
+}
+
+export function hasValidDriveFileToken(): boolean {
+  return Boolean(cachedDriveToken && driveTokenExpiryTime && Date.now() < driveTokenExpiryTime);
+}
+
+export function clearDriveFileToken(): void {
+  cachedDriveToken = driveTokenExpiryTime = null;
+}
+
+export async function requestDriveFileToken(): Promise<string> {
+  if (hasValidDriveFileToken() && cachedDriveToken) return cachedDriveToken;
+  if (!isGoogleClientIdConfigured()) {
+    throw new Error(
+      'Falta configurar VITE_GOOGLE_CLIENT_ID en el entorno para usar Google Drive o Google Sheets.'
+    );
+  }
+  if (typeof window === 'undefined' || !window.google?.accounts?.oauth2) {
+    throw new Error('Google Identity Services aún está cargando. Intenta de nuevo en un momento.');
+  }
+  if (!driveTokenClient) {
+    const clientId = resolveClientId();
+    driveTokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: `${SCOPES.join(' ')} ${DRIVE_FILE_SCOPE}`,
+      include_granted_scopes: true,
+      callback: (res) => {
+        const [resolve, reject] = [drivePendingResolve, drivePendingReject];
+        drivePendingResolve = drivePendingReject = null;
+        if (res.error) return reject?.(new Error(res.error_description || res.error));
+        if (!res.access_token) return reject?.(new Error('No se recibió permiso de Google Drive.'));
+        const expiresIn = res.expires_in || DEFAULT_EXPIRY_S;
+        cachedDriveToken = res.access_token;
+        driveTokenExpiryTime = Date.now() + (expiresIn - EXPIRY_BUFFER_S) * 1000;
+        resolve?.(res.access_token);
+      },
+      error_callback: (err) => {
+        const reject = drivePendingReject;
+        drivePendingResolve = drivePendingReject = null;
+        reject?.(new Error(err.message || err.type || 'popup_closed_or_blocked'));
+      },
+    } as Parameters<typeof window.google.accounts.oauth2.initTokenClient>[0]);
+  }
+  if (driveInFlight) return driveInFlight;
+
+  const client = driveTokenClient;
+  driveInFlight = new Promise<string>((resolve, reject) => {
+    const tid = window.setTimeout(() => {
+      if (!drivePendingReject) return;
+      drivePendingResolve = drivePendingReject = driveInFlight = null;
+      reject(new Error('timeout: La ventana de autorización de Google Drive expiró.'));
+    }, AUTH_TIMEOUT_MS);
+
+    drivePendingResolve = (t) => {
+      window.clearTimeout(tid);
+      driveInFlight = null;
+      resolve(t);
+    };
+    drivePendingReject = (e) => {
+      window.clearTimeout(tid);
+      driveInFlight = null;
+      reject(e);
+    };
+    try {
+      client.requestAccessToken({ prompt: '' });
+    } catch (err) {
+      window.clearTimeout(tid);
+      drivePendingResolve = drivePendingReject = driveInFlight = null;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+  return driveInFlight;
 }
 
 export async function fetchWorkspaceApi<T = unknown>(

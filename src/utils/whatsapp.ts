@@ -2,6 +2,12 @@ import { buildAddToCalendarTemplateUrl } from '../services/googleCalendar';
 import type { Appointment, ClinicSettings, Specialty } from '../types';
 import { formatLongDate } from './schedule';
 
+export function buildGoogleMapsUrl(address?: string): string | null {
+  const clean = (address || '').trim();
+  if (!clean) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
+}
+
 export function normalizeWhatsAppDigits(rawPhone: string): string {
   const digits = rawPhone.replace(/[^\d]/g, '');
   if (!digits) return '';
@@ -11,17 +17,26 @@ export function normalizeWhatsAppDigits(rawPhone: string): string {
 
 export function buildClinicWhatsAppRequestUrl(
   settings: ClinicSettings,
-  target: { specialty: Specialty; date: string; time: string; requestId?: string; patientName?: string }
+  target: {
+    specialty: Specialty;
+    date: string;
+    time: string;
+    requestId?: string;
+    patientName?: string;
+    modality?: 'presencial' | 'videoconsulta';
+  }
 ): string | null {
   const digits = normalizeWhatsAppDigits(settings.whatsappPhone);
   if (!digits) return null;
   const clinic = settings.clinicName || 'CitaMed';
   const refLine = target.requestId ? `\n• Referencia: #${target.requestId.slice(0, 8)}` : '';
   const nameLine = target.patientName ? `\n• Paciente: ${target.patientName}` : '';
+  const modalityLine =
+    target.modality === 'videoconsulta' ? '\n• Modalidad: Videoconsulta (Google Meet)' : '';
   const intro = target.requestId
     ? `Hola ${clinic}, acabo de registrar una solicitud en la página web y me gustaría confirmarla:`
     : `Hola ${clinic}, vi disponible este horario en la agenda y me gustaría solicitar una cita:`;
-  const text = `${intro}${refLine}${nameLine}\n• Especialidad: ${target.specialty.name} (${target.specialty.doctorName})\n• Fecha: ${formatLongDate(target.date)}\n• Hora: ${target.time}\n\n¿Me podrían confirmar disponibilidad?`;
+  const text = `${intro}${refLine}${nameLine}\n• Especialidad: ${target.specialty.name} (${target.specialty.doctorName})\n• Fecha: ${formatLongDate(target.date)}\n• Hora: ${target.time}${modalityLine}\n\n¿Me podrían confirmar disponibilidad?`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
@@ -37,11 +52,17 @@ export function buildPatientWhatsAppConfirmationUrl(
     appointment.occurrenceTotal && appointment.occurrenceTotal > 1
       ? `\n• Serie: ${appointment.occurrenceIndex}/${appointment.occurrenceTotal} (${appointment.recurrence})`
       : '';
-  const addressLine = settings.address ? `\n• Dirección: ${settings.address}` : '';
+  const mapsUrl = buildGoogleMapsUrl(settings.address);
+  const locationLine =
+    appointment.modality === 'videoconsulta'
+      ? `\n• Modalidad: Videoconsulta (Google Meet)${appointment.meetUrl ? `\n• Enlace Meet: ${appointment.meetUrl}` : ''}`
+      : settings.address
+        ? `\n• Dirección: ${settings.address}${mapsUrl ? `\n• Cómo llegar: ${mapsUrl}` : ''}`
+        : '';
   const notesLine = appointment.adminNotes ? `\n• Indicaciones: ${appointment.adminNotes}` : '';
-  const calendarUrl = buildAddToCalendarTemplateUrl(appointment, durationMinutes);
+  const calendarUrl = buildAddToCalendarTemplateUrl(appointment, durationMinutes, settings.address);
 
-  const text = `Hola ${appointment.patientName}, confirmamos tu cita en ${clinic}:\n• Especialidad: ${appointment.specialtyName}\n• Médico: ${appointment.doctorName}\n• Fecha: ${formatLongDate(appointment.date)}\n• Hora: ${appointment.time}${seriesLine}${addressLine}${notesLine}\n\nGuardar en tu Google Calendar:\n${calendarUrl}\n\nSi necesitas reprogramar, avísanos por este medio.`;
+  const text = `Hola ${appointment.patientName}, confirmamos tu cita en ${clinic}:\n• Especialidad: ${appointment.specialtyName}\n• Médico: ${appointment.doctorName}\n• Fecha: ${formatLongDate(appointment.date)}\n• Hora: ${appointment.time}${seriesLine}${locationLine}${notesLine}\n\nGuardar en tu Google Calendar:\n${calendarUrl}\n\nSi necesitas reprogramar, avísanos por este medio.`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
@@ -53,8 +74,14 @@ export function buildPatientEmailConfirmationUrl(
   const email = (appointment.patientEmail || '').trim();
   if (!email || !email.includes('@')) return null;
   const clinic = settings.clinicName || 'CitaMed';
-  const calendarUrl = buildAddToCalendarTemplateUrl(appointment, durationMinutes);
-  const addressLine = settings.address ? `\nDirección: ${settings.address}` : '';
+  const calendarUrl = buildAddToCalendarTemplateUrl(appointment, durationMinutes, settings.address);
+  const mapsUrl = buildGoogleMapsUrl(settings.address);
+  const addressLine =
+    appointment.modality === 'videoconsulta'
+      ? `\nModalidad: Videoconsulta (Google Meet)${appointment.meetUrl ? `\nEnlace Meet: ${appointment.meetUrl}` : ''}`
+      : settings.address
+        ? `\nDirección: ${settings.address}${mapsUrl ? `\nCómo llegar (Google Maps): ${mapsUrl}` : ''}`
+        : '';
   const notesLine = appointment.adminNotes ? `\nIndicaciones: ${appointment.adminNotes}` : '';
   const phoneLine = settings.clinicPhone ? `\nTeléfono del consultorio: ${settings.clinicPhone}` : '';
   const subject = `Confirmación de cita · ${appointment.specialtyName} (${appointment.date} ${appointment.time})`;

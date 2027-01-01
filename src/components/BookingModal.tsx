@@ -5,17 +5,20 @@ import {
   CalendarPlus,
   CheckCircle2,
   Clock,
+  MapPin,
   MessageCircle,
   Phone,
   Repeat,
   Search,
   Stethoscope,
+  Video,
   X,
 } from 'lucide-react';
 import { ApiConflictError, searchPatients } from '../api';
 import { buildAddToCalendarTemplateUrl } from '../services/googleCalendar';
 import type {
   Appointment,
+  AppointmentModality,
   BookingChannel,
   ClinicSettings,
   PatientSuggestion,
@@ -28,7 +31,7 @@ import {
   formatLongDate,
   formatShortDate,
 } from '../utils/schedule';
-import { buildClinicWhatsAppRequestUrl } from '../utils/whatsapp';
+import { buildClinicWhatsAppRequestUrl, buildGoogleMapsUrl } from '../utils/whatsapp';
 
 interface BookingModalProps {
   mode: 'public' | 'reception';
@@ -44,6 +47,7 @@ interface BookingModalProps {
     reason: string;
     adminNotes?: string;
     bookingChannel: BookingChannel;
+    modality: AppointmentModality;
     recurrence: RecurrenceType;
     occurrences: number;
     skipConflicts: boolean;
@@ -64,6 +68,7 @@ export function BookingModal({
   const [patientEmail, setPatientEmail] = useState('');
   const [patientPhone, setPatientPhone] = useState('');
   const [bookingChannel, setBookingChannel] = useState<BookingChannel>(isReception ? 'llamada' : 'web');
+  const [modality, setModality] = useState<AppointmentModality>('presencial');
   const [reason, setReason] = useState('');
   const [adminNotes, setAdminNotes] = useState('');
   const [recurrence, setRecurrence] = useState<RecurrenceType>('unica');
@@ -77,6 +82,7 @@ export function BookingModal({
     patientEmail: string;
     patientPhone: string;
     reason: string;
+    modality: AppointmentModality;
   } | null>(null);
 
   // Autocomplete for reception/doctor mode (zero duplicated data: queries scoped /appointments)
@@ -107,8 +113,8 @@ export function BookingModal({
   );
 
   const clinicWhatsAppUrl = useMemo(
-    () => buildClinicWhatsAppRequestUrl(clinicSettings, { specialty, date, time }),
-    [clinicSettings, specialty, date, time]
+    () => buildClinicWhatsAppRequestUrl(clinicSettings, { specialty, date, time, modality }),
+    [clinicSettings, specialty, date, time, modality]
   );
 
   function applySuggestion(item: PatientSuggestion) {
@@ -153,6 +159,7 @@ export function BookingModal({
         reason: trimmedReason,
         adminNotes: isReception ? adminNotes.trim() : '',
         bookingChannel: isReception ? bookingChannel : 'web',
+        modality,
         recurrence,
         occurrences: recurrence === 'unica' ? 1 : occurrences,
         skipConflicts,
@@ -164,6 +171,7 @@ export function BookingModal({
           patientEmail: trimmedEmail,
           patientPhone: trimmedPhone,
           reason: trimmedReason,
+          modality,
         });
       }
     } catch (err) {
@@ -192,18 +200,26 @@ export function BookingModal({
       time,
       slotId: '',
       reason: submittedRequest.reason,
+      modality: submittedRequest.modality,
       status: 'pendiente',
       createdAt: '',
       updatedAt: '',
     };
-    const calendarUrl = buildAddToCalendarTemplateUrl(tempAppt, specialty.durationMinutes || 30);
+    const calendarUrl = buildAddToCalendarTemplateUrl(
+      tempAppt,
+      specialty.durationMinutes || 30,
+      clinicSettings.address
+    );
     const confirmWaUrl = buildClinicWhatsAppRequestUrl(clinicSettings, {
       specialty,
       date,
       time,
       requestId: submittedRequest.id,
       patientName: submittedRequest.patientName,
+      modality: submittedRequest.modality,
     });
+    const mapsUrl =
+      submittedRequest.modality !== 'videoconsulta' ? buildGoogleMapsUrl(clinicSettings.address) : null;
 
     return (
       <div
@@ -232,7 +248,8 @@ export function BookingModal({
                 <strong className="tabular">#{submittedRequest.id.slice(0, 8)}</strong>).{' '}
                 {submittedRequest.patientEmail ? (
                   <>
-                    Cuando recepción confirme tu cita, te enviaremos la invitación oficial de Google Calendar a{' '}
+                    Cuando recepción confirme tu cita, te enviaremos la invitación oficial de Google Calendar
+                    {submittedRequest.modality === 'videoconsulta' ? ' con el enlace de Google Meet' : ''} a{' '}
                     <strong>{submittedRequest.patientEmail}</strong>.
                   </>
                 ) : (
@@ -252,6 +269,19 @@ export function BookingModal({
                 {formatLongDate(date)} ·{' '}
                 <Clock size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 3 }} />
                 {time} ({specialty.durationMinutes} min)
+              </div>
+              <div className="booking-summary-meta">
+                {submittedRequest.modality === 'videoconsulta' ? (
+                  <>
+                    <Video size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
+                    Videoconsulta por Google Meet
+                  </>
+                ) : (
+                  <>
+                    <MapPin size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
+                    Consulta presencial{clinicSettings.address ? ` · ${clinicSettings.address}` : ''}
+                  </>
+                )}
               </div>
             </div>
 
@@ -274,6 +304,17 @@ export function BookingModal({
                 >
                   <MessageCircle size={15} />
                   Avisar por WhatsApp a recepción
+                </a>
+              )}
+              {mapsUrl && (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <MapPin size={15} />
+                  Cómo llegar
                 </a>
               )}
             </div>
@@ -502,6 +543,31 @@ export function BookingModal({
               <span className="field-hint">
                 Si no proporcionas correo, la confirmación por WhatsApp incluirá un enlace de 1 toque para guardar la cita en tu Google Calendar.
               </span>
+            </div>
+
+            <div className="field-group">
+              <span className="field-label">Modalidad de consulta</span>
+              <div className="admin-status-bar">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${modality === 'presencial' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setModality('presencial')}
+                >
+                  <MapPin size={14} /> Presencial
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${modality === 'videoconsulta' ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setModality('videoconsulta')}
+                >
+                  <Video size={14} /> Videoconsulta (Google Meet)
+                </button>
+              </div>
+              {modality === 'videoconsulta' && (
+                <span className="field-hint">
+                  Al crear o actualizar el evento en Google Calendar se generará automáticamente el enlace de Google Meet.
+                </span>
+              )}
             </div>
 
             <div className="form-row-2">

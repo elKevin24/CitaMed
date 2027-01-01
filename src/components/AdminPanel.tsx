@@ -7,6 +7,8 @@ import {
   CalendarCheck2,
   CheckCircle2,
   Clock,
+  Download,
+  FileSpreadsheet,
   List,
   Lock,
   Mail,
@@ -20,6 +22,7 @@ import {
   User as UserIcon,
   Users,
 } from 'lucide-react';
+import { downloadRowsAsCsv, exportRowsAsGoogleSheet } from '../services/googleDrive';
 import type {
   AccessRequest,
   AccessRequestType,
@@ -311,6 +314,69 @@ export function AdminPanel({
     }
   }
 
+  const [exportingAppts, setExportingAppts] = useState(false);
+  const [exportMsg, setExportMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  function buildAppointmentsExportData() {
+    const headers = [
+      'Fecha',
+      'Hora',
+      'Especialidad',
+      'Médico',
+      'Modalidad',
+      'Paciente',
+      'Teléfono',
+      'Correo',
+      'Motivo',
+      'Estado',
+      'Canal',
+      'Notas',
+    ];
+    const rows = filteredAppointments.map((a) => [
+      a.date,
+      a.time,
+      a.specialtyName,
+      a.doctorName,
+      a.modality === 'videoconsulta' ? 'Videoconsulta (Meet)' : 'Presencial',
+      a.patientName,
+      a.patientPhone || '',
+      a.patientEmail || '',
+      a.reason,
+      getStatusLabel(a.status),
+      getChannelLabel(a.bookingChannel),
+      a.adminNotes || '',
+    ]);
+    return { headers, rows };
+  }
+
+  async function handleExportAppointmentsSheets() {
+    if (filteredAppointments.length === 0) return;
+    setExportingAppts(true);
+    setExportMsg(null);
+    try {
+      const { headers, rows } = buildAppointmentsExportData();
+      const suffix = adminDateFilter || 'recientes';
+      const file = await exportRowsAsGoogleSheet(`CitaMed Citas ${suffix}`, headers, rows);
+      setExportMsg({ type: 'success', text: `Exportado a Google Sheets: ${file.name}` });
+      window.open(file.webViewLink, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setExportMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'No se pudo exportar a Google Sheets.',
+      });
+    } finally {
+      setExportingAppts(false);
+    }
+  }
+
+  function handleExportAppointmentsCsv() {
+    if (filteredAppointments.length === 0) return;
+    const { headers, rows } = buildAppointmentsExportData();
+    const suffix = adminDateFilter || 'recientes';
+    downloadRowsAsCsv(`citamed-citas-${suffix}.csv`, headers, rows);
+    setExportMsg({ type: 'success', text: 'Archivo CSV de citas descargado.' });
+  }
+
   return (
     <div>
       <div className="kpi-row tabular">
@@ -423,7 +489,36 @@ export function AdminPanel({
                 ))}
               </div>
             </div>
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={exportingAppts || filteredAppointments.length === 0}
+                onClick={() => void handleExportAppointmentsSheets()}
+                title="Exportar citas filtradas a Google Sheets"
+              >
+                <FileSpreadsheet size={15} /> {exportingAppts ? 'Exportando...' : 'Sheets'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={filteredAppointments.length === 0}
+                onClick={handleExportAppointmentsCsv}
+                title="Descargar citas filtradas como CSV"
+              >
+                <Download size={15} /> CSV
+              </button>
+            </div>
           </div>
+          {exportMsg && (
+            <div
+              className={`alert ${exportMsg.type === 'success' ? 'alert-success' : 'alert-error'}`}
+              role="status"
+              style={{ marginTop: '0.75rem', marginBottom: 0 }}
+            >
+              <span>{exportMsg.text}</span>
+            </div>
+          )}
 
           {loadingAppointments ? (
             <div className="skeleton-grid">

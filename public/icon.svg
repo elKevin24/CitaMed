@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="CitaMed">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#0d9488" />
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="40" fill="url(#bg)" />
+  <rect x="44" y="48" width="104" height="98" rx="18" fill="#ffffff" fill-opacity="0.16" stroke="#ffffff" stroke-width="6" />
+  <path d="M72 34v24M120 34v24" stroke="#ffffff" stroke-width="8" stroke-linecap="round" />
+  <path d="M96 76v44M74 98h44" stroke="#ffffff" stroke-width="14" stroke-linecap="round" />
+</svg>

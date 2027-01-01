@@ -4,6 +4,8 @@ export type RecurrenceType = 'unica' | 'semanal' | 'quincenal' | 'mensual';
 
 export type BookingChannel = 'web' | 'llamada' | 'whatsapp' | 'presencial';
 
+export type AppointmentModality = 'presencial' | 'videoconsulta';
+
 export type StaffRole = 'recepcion' | 'enfermeria' | 'medico';
 
 export type UserRole = 'admin' | StaffRole | 'unauthorized' | 'public';
@@ -122,6 +124,8 @@ export interface Appointment {
   occurrenceIndex?: number;
   occurrenceTotal?: number;
   rescheduledFrom?: string;
+  modality?: AppointmentModality;
+  meetUrl?: string;
   googleCalendarEventId?: string;
   createdAt: string;
   updatedAt: string;

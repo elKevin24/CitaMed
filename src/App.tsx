@@ -20,6 +20,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  MapPin,
   MessageCircle,
   Package,
   Phone,
@@ -84,6 +85,7 @@ import {
 import type {
   AccessRequest,
   Appointment,
+  AppointmentModality,
   BookingChannel,
   ClinicSettings,
   RecurrenceType,
@@ -95,6 +97,7 @@ import type {
 } from './types';
 import { addDaysIso, formatLongDate, getTodayIso, getWeekStartIso } from './utils/schedule';
 import {
+  buildGoogleMapsUrl,
   buildPatientEmailConfirmationUrl,
   buildPatientWhatsAppConfirmationUrl,
 } from './utils/whatsapp';
@@ -526,12 +529,26 @@ export function App() {
       affectedCount: appt.occurrenceTotal && appt.occurrenceTotal > 1 ? appt.occurrenceTotal : 1,
       onExecute: async () => {
         if (isUpdate && appt.googleCalendarEventId) {
-          await updateGoogleCalendarEvent(appt.googleCalendarEventId, appt, duration, attendees);
+          const updated = await updateGoogleCalendarEvent(
+            appt.googleCalendarEventId,
+            appt,
+            duration,
+            attendees,
+            clinicSettings.address
+          );
+          if (updated.hangoutLink && updated.hangoutLink !== appt.meetUrl) {
+            await saveCalendarEventLink(appt.id, appt.googleCalendarEventId, Boolean(appt.seriesId), updated.hangoutLink);
+          }
           showToast('success', 'Google Calendar actualizado.');
         } else {
-          const created = await createGoogleCalendarEvent(appt, duration, attendees);
-          await saveCalendarEventLink(appt.id, created.id, Boolean(appt.seriesId));
-          showToast('success', 'Evento creado en Google Calendar.');
+          const created = await createGoogleCalendarEvent(appt, duration, attendees, clinicSettings.address);
+          await saveCalendarEventLink(appt.id, created.id, Boolean(appt.seriesId), created.hangoutLink);
+          showToast(
+            'success',
+            created.hangoutLink
+              ? 'Evento creado en Google Calendar con enlace de Google Meet.'
+              : 'Evento creado en Google Calendar.'
+          );
         }
         setCalendarConnected(hasValidAccessToken());
       },
@@ -566,6 +583,7 @@ export function App() {
     reason: string;
     adminNotes?: string;
     bookingChannel: BookingChannel;
+    modality: AppointmentModality;
     recurrence: RecurrenceType;
     occurrences: number;
     skipConflicts: boolean;
@@ -580,6 +598,7 @@ export function App() {
         patientPhone: payload.patientPhone,
         patientEmail: payload.patientEmail,
         reason: payload.reason,
+        modality: payload.modality,
         recurrence: payload.recurrence,
         occurrences: payload.occurrences,
       });
@@ -810,6 +829,17 @@ export function App() {
                   {clinicSettings.clinicPhone && (
                     <a href={`tel:${clinicSettings.clinicPhone.replace(/[^\d+]/g, '')}`} className="privacy-note tabular" style={{ textDecoration: 'none', fontWeight: 600 }}>
                       <Phone size={14} color="var(--brand)" /> Llamar: {clinicSettings.clinicPhone}
+                    </a>
+                  )}
+                  {buildGoogleMapsUrl(clinicSettings.address) && (
+                    <a
+                      href={buildGoogleMapsUrl(clinicSettings.address)!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="privacy-note"
+                      style={{ textDecoration: 'none', fontWeight: 600 }}
+                    >
+                      <MapPin size={14} color="var(--brand)" /> Cómo llegar
                     </a>
                   )}
                   <div className="privacy-note">

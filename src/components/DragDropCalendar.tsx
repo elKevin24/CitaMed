@@ -20,6 +20,7 @@ import {
   Save,
   Trash2,
   User as UserIcon,
+  Video,
   X,
 } from 'lucide-react';
 import type { Appointment, AppointmentStatus, ClinicSettings, SlotAvailability, Specialty } from '../types';
@@ -626,6 +627,23 @@ export function DragDropCalendar({
                   <div className="booking-summary-meta">
                     <Repeat size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
                     Serie {getRecurrenceLabel(detailAppt.recurrence)} ({detailAppt.occurrenceIndex}/{detailAppt.occurrenceTotal})
+                  </div>
+                )}
+                {detailAppt.modality === 'videoconsulta' && (
+                  <div className="booking-summary-meta" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                    <Video size={13} color="#0f766e" />
+                    <span>Videoconsulta (Google Meet)</span>
+                    {detailAppt.meetUrl && (
+                      <a
+                        href={detailAppt.meetUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-primary btn-sm"
+                        style={{ padding: '0.18rem 0.5rem', fontSize: '0.75rem' }}
+                      >
+                        Unirse a Meet
+                      </a>
+                    )}
                   </div>
                 )}
               </div>
