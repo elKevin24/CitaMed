@@ -148,6 +148,11 @@ rules_version = '2';
 //     Document ID: idempotency key
 //     Server-only internal lock table. Zero client access.
 //
+// 13. Collection: /specialtyContacts/{specialtyId} (CitaMed v4)
+//     Document ID: specialty slug matching `^[a-z0-9-]+$`
+//     Private doctor email and WhatsApp phone served exclusively via
+//     GET /api/admin/specialty-contacts (Admin SDK). Zero client access.
+//
 // ===============================================================
 // Access Matrix (CitaMed v4)
 // ===============================================================
@@ -166,6 +171,7 @@ rules_version = '2';
 // | /inventoryItems       | DENY                 | get, list ('general' active staff or specialtyIds) | get, list ('general' or specialtyIds)     | get, list (writes via Admin SDK only)  |
 // | /inventoryMovements   | DENY                 | get, list ('general' active staff or specialtyIds) | get, list ('general' or specialtyIds)     | get, list (writes via Admin SDK only)  |
 // | /inventoryIdempotency | DENY                 | DENY                                               | DENY                                      | DENY                                   |
+// | /specialtyContacts    | DENY                 | DENY                                               | DENY                                      | DENY                                   |
 // | /{document=**}        | DENY                 | DENY                                               | DENY                                      | DENY                                   |
 //
 // ===============================================================
@@ -185,6 +191,8 @@ service cloud.firestore {
     // Check if the caller has a verified email claim string.
     function hasVerifiedEmail() {
       return isAuthenticated() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
              request.auth.token.email is string &&
              request.auth.token.email_verified == true;
     }
@@ -246,8 +254,8 @@ service cloud.firestore {
     // Verify the caller is an active Medico Director authorized to approve clinic-wide changes.
     function isClinicApprover() {
       return hasStaffDoc() &&
-             staffData().active == true &&
-             staffData().role == 'medico' &&
+             staffData().get('active', false) == true &&
+             staffData().get('role', '') == 'medico' &&
              'canApproveClinicChanges' in staffData() &&
              staffData().canApproveClinicChanges == true;
     }
@@ -255,8 +263,8 @@ service cloud.firestore {
     // Verify the caller is an active medico whose specialtyIds overlap with targetSpecialtyIds.
     function isDoctorOverlappingSpecialties(targetSpecialtyIds) {
       return hasStaffDoc() &&
-             staffData().active == true &&
-             staffData().role == 'medico' &&
+             staffData().get('active', false) == true &&
+             staffData().get('role', '') == 'medico' &&
              'specialtyIds' in staffData() &&
              staffData().specialtyIds is list &&
              targetSpecialtyIds is list &&
@@ -499,6 +507,12 @@ service cloud.firestore {
 
     // Server-only internal idempotency lock table for inventory transactions.
     match /inventoryIdempotency/{key} {
+      allow read, write: if false;
+    }
+
+    // Private doctor email and WhatsApp phone served exclusively via
+    // GET /api/admin/specialty-contacts (Admin SDK). Zero client access.
+    match /specialtyContacts/{specialtyId} {
       allow read, write: if false;
     }
 

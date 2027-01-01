@@ -1472,11 +1472,57 @@ app.delete('/api/admin/blocks/:slotId', requireAuth, requireStaff, async (req, r
 // ============================================================
 // SPECIALTIES / DOCTORS catalog management (forward-only schedule edits)
 // ============================================================
+// Staff-only doctor contact lookup (keeps doctorEmail & doctorPhone out of public /specialties)
+app.get('/api/admin/specialty-contacts', requireAuth, requireStaff, async (req, res) => {
+  try {
+    const [specsSnap, contactsSnap] = await Promise.all([
+      db.collection('specialties').limit(40).get(),
+      db.collection('specialtyContacts').limit(40).get(),
+    ]);
+
+    const legacyById = new Map();
+    for (const d of specsSnap.docs) {
+      const data = d.data() || {};
+      legacyById.set(d.id, {
+        doctorEmail: typeof data.doctorEmail === 'string' ? data.doctorEmail : '',
+        doctorPhone: typeof data.doctorPhone === 'string' ? data.doctorPhone : '',
+      });
+    }
+
+    const contacts = {};
+    const contactById = new Map();
+    for (const d of contactsSnap.docs) {
+      const data = d.data() || {};
+      contactById.set(d.id, {
+        doctorEmail: typeof data.doctorEmail === 'string' ? data.doctorEmail : '',
+        doctorPhone: typeof data.doctorPhone === 'string' ? data.doctorPhone : '',
+      });
+    }
+
+    const allowAll = req.user.isAdmin || req.user.canApproveClinicChanges;
+    for (const d of specsSnap.docs) {
+      if (!allowAll && !req.user.specialtyIds.includes(d.id)) continue;
+      const stored = contactById.get(d.id);
+      const legacy = legacyById.get(d.id);
+      contacts[d.id] = {
+        doctorEmail: stored?.doctorEmail ?? legacy?.doctorEmail ?? '',
+        doctorPhone: stored?.doctorPhone ?? legacy?.doctorPhone ?? '',
+      };
+    }
+
+    return res.json({ contacts });
+  } catch (err) {
+    console.error('List specialty contacts error:', err);
+    return res.status(500).json({ error: 'No se pudieron cargar los contactos de los médicos.' });
+  }
+});
+
 app.post('/api/admin/specialties', requireAuth, requireDirectorOrAdmin, async (req, res) => {
   try {
     const name = sanitizeText(req.body?.name, 80);
     const doctorName = sanitizeText(req.body?.doctorName, 80);
     const doctorEmail = normalizeEmail(req.body?.doctorEmail);
+    const doctorPhone = sanitizeText(req.body?.doctorPhone || '', 30);
     const description = sanitizeText(req.body?.description || `Consulta médica de ${name}.`, 240);
     const durationMinutes = Math.max(10, Math.min(120, Number(req.body?.durationMinutes) || 30));
     const startHour = Math.max(0, Math.min(23, Number(req.body?.startHour) || 8));
@@ -1497,11 +1543,11 @@ app.post('/api/admin/specialties', requireAuth, requireDirectorOrAdmin, async (r
     }
 
     const allSnap = await db.collection('specialties').limit(40).get();
+    const nowIso = new Date().toISOString();
     const specDoc = {
       id: rawId,
       name,
       doctorName,
-      doctorEmail,
       description,
       durationMinutes,
       startHour,
@@ -1512,12 +1558,16 @@ app.post('/api/admin/specialties', requireAuth, requireDirectorOrAdmin, async (r
 
     const batch = db.batch();
     batch.set(ref, specDoc);
+    batch.set(db.collection('specialtyContacts').doc(rawId), {
+      doctorEmail,
+      doctorPhone,
+      updatedAt: nowIso,
+    });
 
     // If doctor email provided, automatically grant 'medico' role scoped to this new specialty
     if (doctorEmail) {
       const staffRef = db.collection('staff').doc(doctorEmail);
       const staffSnap = await staffRef.get();
-      const nowIso = new Date().toISOString();
       if (staffSnap.exists) {
         batch.update(staffRef, {
           specialtyIds: FieldValue.arrayUnion(rawId),
@@ -1540,7 +1590,10 @@ app.post('/api/admin/specialties', requireAuth, requireDirectorOrAdmin, async (r
     }
 
     await batch.commit();
-    return res.status(201).json({ specialty: specDoc });
+    return res.status(201).json({
+      specialty: specDoc,
+      contact: { doctorEmail, doctorPhone },
+    });
   } catch (err) {
     console.error('Create specialty error:', err);
     return res.status(500).json({ error: 'No se pudo crear la especialidad.' });
@@ -1558,11 +1611,13 @@ app.patch('/api/admin/specialties/:id', requireAuth, requireDoctorOrAdmin, async
     }
 
     const ref = db.collection('specialties').doc(specialtyId);
-    const snap = await ref.get();
+    const contactRef = db.collection('specialtyContacts').doc(specialtyId);
+    const [snap, contactSnap] = await Promise.all([ref.get(), contactRef.get()]);
     if (!snap.exists) {
       return res.status(404).json({ error: 'Especialidad no encontrada.' });
     }
     const current = snap.data();
+    const currentContact = contactSnap.exists ? contactSnap.data() : {};
 
     const rawStart = req.body?.startHour !== undefined ? Number(req.body.startHour) : current.startHour;
     const rawEnd = req.body?.endHour !== undefined ? Number(req.body.endHour) : current.endHour;
@@ -1578,18 +1633,36 @@ app.patch('/api/admin/specialties/:id', requireAuth, requireDoctorOrAdmin, async
     const durationMinutes = Math.max(10, Math.min(120, Math.floor(rawDuration)));
     const doctorName = req.body?.doctorName ? sanitizeText(req.body.doctorName, 80) : current.doctorName;
     const doctorEmail =
-      req.body?.doctorEmail !== undefined ? normalizeEmail(req.body.doctorEmail) : current.doctorEmail || '';
+      req.body?.doctorEmail !== undefined
+        ? normalizeEmail(req.body.doctorEmail)
+        : currentContact.doctorEmail || current.doctorEmail || '';
+    const doctorPhone =
+      req.body?.doctorPhone !== undefined
+        ? sanitizeText(req.body.doctorPhone, 30)
+        : currentContact.doctorPhone || current.doctorPhone || '';
     if (doctorEmail && !EMAIL_RE.test(doctorEmail)) {
       return res.status(400).json({ error: 'El correo del médico no es válido.' });
     }
     const description =
       req.body?.description !== undefined ? sanitizeText(req.body.description, 240) : current.description;
 
-    const patch = { startHour, endHour, durationMinutes, doctorName, doctorEmail, description };
-    await ref.update(patch);
+    const publicPatch = { startHour, endHour, durationMinutes, doctorName, description };
+    const nowIso = new Date().toISOString();
+    const batch = db.batch();
+    batch.update(ref, {
+      ...publicPatch,
+      doctorEmail: FieldValue.delete(),
+      doctorPhone: FieldValue.delete(),
+    });
+    batch.set(contactRef, {
+      doctorEmail,
+      doctorPhone,
+      updatedAt: nowIso,
+    });
+    await batch.commit();
 
     // Check forward-only warning: count active future appointments outside the new valid times
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getClinicTodayIso();
     const validTimes = new Set(generateValidTimes(startHour, endHour, durationMinutes));
     const futureSnap = await db
       .collection('appointments')
@@ -1604,7 +1677,8 @@ app.patch('/api/admin/specialties/:id', requireAuth, requireDoctorOrAdmin, async
     }).length;
 
     return res.json({
-      specialty: { ...current, ...patch },
+      specialty: { ...current, ...publicPatch },
+      contact: { doctorEmail, doctorPhone },
       warning:
         outOfRangeCount > 0
           ? `Horario actualizado hacia adelante. Hay ${outOfRangeCount} cita(s) futura(s) ya agendada(s) fuera del nuevo horario que no fueron borradas.`
@@ -1981,13 +2055,17 @@ app.post('/api/team/requests/:id/decision', requireAuth, requireDoctorOrAdmin, a
             id: p.id,
             name: p.name,
             doctorName: p.doctorName,
-            doctorEmail: p.doctorEmail || '',
             description: p.description || `Consulta de ${p.name}.`,
             durationMinutes: p.durationMinutes || 30,
             startHour: p.startHour ?? 8,
             endHour: p.endHour ?? 17,
             active: true,
             displayOrder: allSnap.size + 1,
+          });
+          tx.set(db.collection('specialtyContacts').doc(p.id), {
+            doctorEmail: p.doctorEmail || '',
+            doctorPhone: p.doctorPhone || '',
+            updatedAt: nowIso,
           });
           if (staffRef) {
             if (existingStaff?.exists) {

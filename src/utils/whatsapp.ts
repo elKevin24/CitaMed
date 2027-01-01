@@ -76,9 +76,10 @@ export function buildEmergencyClosureWhatsAppUrl(
 
 export function buildDoctorApprovalWhatsAppUrl(
   clinicSettings: ClinicSettings,
-  summary: string
+  summary: string,
+  doctorPhone?: string
 ): string | null {
-  const digits = normalizeWhatsAppDigits(clinicSettings.whatsappPhone);
+  const digits = normalizeWhatsAppDigits(doctorPhone || clinicSettings.whatsappPhone);
   if (!digits) return null;
   const text = `Hola Doctor(a), hay una solicitud pendiente de aprobación en ${clinicSettings.clinicName || 'CitaMed'}:\n${summary}\n\nIngresa a Gestión → Equipo y Aprobaciones para revisarla.`;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;

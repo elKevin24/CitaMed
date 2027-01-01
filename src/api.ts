@@ -20,6 +20,7 @@ import type {
   RecurrenceType,
   SlotConflict,
   Specialty,
+  SpecialtyContact,
   StaffMember,
   StaffRole,
   UserProfile,
@@ -231,10 +232,18 @@ export async function adminUnblockSlot(slotId: string): Promise<void> {
   await parseResponse<{ ok: boolean }>(res);
 }
 
+export async function fetchSpecialtyContacts(): Promise<Record<string, SpecialtyContact>> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/specialty-contacts', { headers });
+  const data = await parseResponse<{ contacts: Record<string, SpecialtyContact> }>(res);
+  return data.contacts || {};
+}
+
 export async function createSpecialty(payload: {
   name: string;
   doctorName: string;
   doctorEmail?: string;
+  doctorPhone?: string;
   description?: string;
   startHour: number;
   endHour: number;
@@ -255,12 +264,13 @@ export async function updateSpecialty(
   payload: Partial<{
     doctorName: string;
     doctorEmail: string;
+    doctorPhone: string;
     description: string;
     startHour: number;
     endHour: number;
     durationMinutes: number;
   }>
-): Promise<{ specialty: Specialty; warning: string | null }> {
+): Promise<{ specialty: Specialty; contact?: SpecialtyContact; warning: string | null }> {
   const headers = await getAuthHeaders();
   const res = await fetch(`/api/admin/specialties/${encodeURIComponent(specialtyId)}`, {
     method: 'PATCH',

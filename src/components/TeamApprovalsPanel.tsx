@@ -13,6 +13,7 @@ import type {
   AccessRequestType,
   ClinicSettings,
   Specialty,
+  SpecialtyContact,
   StaffMember,
   StaffRole,
   UserProfile,
@@ -22,6 +23,7 @@ import { buildDoctorApprovalWhatsAppUrl } from '../utils/whatsapp';
 interface TeamApprovalsPanelProps {
   profile: UserProfile;
   specialties: Specialty[];
+  specialtyContacts?: Record<string, SpecialtyContact>;
   staffMembers: StaffMember[];
   accessRequests: AccessRequest[];
   clinicSettings: ClinicSettings;
@@ -62,6 +64,7 @@ const REQUEST_TYPE_LABELS: Record<AccessRequestType, string> = {
 export function TeamApprovalsPanel({
   profile,
   specialties,
+  specialtyContacts = {},
   staffMembers,
   accessRequests,
   clinicSettings,
@@ -187,9 +190,14 @@ export function TeamApprovalsPanel({
           <div className="pending-inbox-list">
             {pendingRequests.map((req) => {
               const allowed = canUserApprove(req);
+              const directDoctorPhone =
+                req.targetSpecialtyIds
+                  .map((id) => specialtyContacts[id]?.doctorPhone || '')
+                  .find((p) => p.trim().length >= 6) || '';
               const waUrl = buildDoctorApprovalWhatsAppUrl(
                 clinicSettings,
-                `${REQUEST_TYPE_LABELS[req.type]}: ${req.targetName || req.targetEmail} (${req.targetSpecialtyIds.map(specName).join(', ')}). Motivo: ${req.reason}`
+                `${REQUEST_TYPE_LABELS[req.type]}: ${req.targetName || req.targetEmail} (${req.targetSpecialtyIds.map(specName).join(', ')}). Motivo: ${req.reason}`,
+                directDoctorPhone
               );
               return (
                 <article key={req.id} className="pending-item">

@@ -21,12 +21,18 @@ export interface Specialty {
   name: string;
   doctorName: string;
   doctorEmail?: string;
+  doctorPhone?: string;
   description: string;
   durationMinutes: number;
   startHour: number;
   endHour: number;
   active: boolean;
   displayOrder: number;
+}
+
+export interface SpecialtyContact {
+  doctorEmail: string;
+  doctorPhone: string;
 }
 
 export interface StaffMember {

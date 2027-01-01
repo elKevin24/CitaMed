@@ -28,6 +28,7 @@ import type {
   ClinicSettings,
   SlotAvailability,
   Specialty,
+  SpecialtyContact,
   StaffMember,
   StaffRole,
   UserProfile,
@@ -56,6 +57,7 @@ interface AdminPanelProps {
     address: string;
   }) => Promise<void>;
   specialties: Specialty[];
+  specialtyContacts: Record<string, SpecialtyContact>;
   visibleSpecialties: Specialty[];
   appointments: Appointment[];
   loadingAppointments: boolean;
@@ -110,6 +112,7 @@ interface AdminPanelProps {
     name: string;
     doctorName: string;
     doctorEmail?: string;
+    doctorPhone?: string;
     description?: string;
     startHour: number;
     endHour: number;
@@ -120,6 +123,7 @@ interface AdminPanelProps {
     payload: Partial<{
       doctorName: string;
       doctorEmail: string;
+      doctorPhone: string;
       description: string;
       startHour: number;
       endHour: number;
@@ -155,6 +159,7 @@ export function AdminPanel({
   clinicSettings,
   onSaveClinicSettings,
   specialties,
+  specialtyContacts,
   visibleSpecialties,
   appointments,
   loadingAppointments,
@@ -195,11 +200,14 @@ export function AdminPanel({
   const [newSpecName, setNewSpecName] = useState('');
   const [newSpecDoctor, setNewSpecDoctor] = useState('');
   const [newSpecEmail, setNewSpecEmail] = useState('');
+  const [newSpecPhone, setNewSpecPhone] = useState('');
   const [newSpecStart, setNewSpecStart] = useState(8);
   const [newSpecEnd, setNewSpecEnd] = useState(17);
   const [newSpecDuration, setNewSpecDuration] = useState(30);
   const [creatingSpec, setCreatingSpec] = useState(false);
-  const [specEdits, setSpecEdits] = useState<Record<string, { startHour: number; endHour: number; durationMinutes: number; doctorEmail: string }>>({});
+  const [specEdits, setSpecEdits] = useState<
+    Record<string, { startHour: number; endHour: number; durationMinutes: number; doctorEmail: string; doctorPhone: string }>
+  >({});
 
   // Clinic settings state
   const [clinicName, setClinicName] = useState(clinicSettings.clinicName);
@@ -677,6 +685,7 @@ export function AdminPanel({
         <TeamApprovalsPanel
           profile={profile}
           specialties={specialties}
+          specialtyContacts={specialtyContacts}
           staffMembers={staffMembers}
           accessRequests={accessRequests}
           clinicSettings={clinicSettings}
@@ -690,14 +699,16 @@ export function AdminPanel({
       {subTab === 'doctores' && (canManageClinic || isDoctor) && (
         <div style={{ display: 'grid', gap: '1.25rem' }}>
           <div className="card">
-            <div className="section-label">Horarios y correo de Google Calendar (aplican solo hacia adelante)</div>
+            <div className="section-label">Horarios y contacto privado (correo GCal y WhatsApp directo del médico)</div>
             <div className="appointments-stack">
               {visibleSpecialties.map((s) => {
+                const contact = specialtyContacts[s.id];
                 const draft = specEdits[s.id] || {
                   startHour: s.startHour,
                   endHour: s.endHour,
                   durationMinutes: s.durationMinutes,
-                  doctorEmail: s.doctorEmail || '',
+                  doctorEmail: contact?.doctorEmail || s.doctorEmail || '',
+                  doctorPhone: contact?.doctorPhone || s.doctorPhone || '',
                 };
                 return (
                   <div key={s.id} className="appointment-row">
@@ -708,7 +719,7 @@ export function AdminPanel({
                       </div>
                       <div className="form-row-2" style={{ marginTop: '0.45rem' }}>
                         <div className="field-group">
-                          <label className="field-label">Correo del médico (para invitar a Google Calendar)</label>
+                          <label className="field-label">Correo del médico (privado · para Google Calendar)</label>
                           <input
                             type="email"
                             className="input"
@@ -722,55 +733,70 @@ export function AdminPanel({
                             }
                           />
                         </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <div className="field-group" style={{ flex: 1 }}>
-                            <label className="field-label">Inicio (h)</label>
-                            <input
-                              type="number"
-                              className="input"
-                              min={0}
-                              max={23}
-                              value={draft.startHour}
-                              onChange={(e) =>
-                                setSpecEdits((prev) => ({
-                                  ...prev,
-                                  [s.id]: { ...draft, startHour: Number(e.target.value) },
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field-group" style={{ flex: 1 }}>
-                            <label className="field-label">Fin (h)</label>
-                            <input
-                              type="number"
-                              className="input"
-                              min={1}
-                              max={24}
-                              value={draft.endHour}
-                              onChange={(e) =>
-                                setSpecEdits((prev) => ({
-                                  ...prev,
-                                  [s.id]: { ...draft, endHour: Number(e.target.value) },
-                                }))
-                              }
-                            />
-                          </div>
-                          <div className="field-group" style={{ flex: 1 }}>
-                            <label className="field-label">Min</label>
-                            <input
-                              type="number"
-                              className="input"
-                              min={10}
-                              max={120}
-                              value={draft.durationMinutes}
-                              onChange={(e) =>
-                                setSpecEdits((prev) => ({
-                                  ...prev,
-                                  [s.id]: { ...draft, durationMinutes: Number(e.target.value) },
-                                }))
-                              }
-                            />
-                          </div>
+                        <div className="field-group">
+                          <label className="field-label">WhatsApp del médico (privado · aprobaciones)</label>
+                          <input
+                            type="tel"
+                            className="input"
+                            value={draft.doctorPhone}
+                            placeholder="Ej. 5555-1234"
+                            onChange={(e) =>
+                              setSpecEdits((prev) => ({
+                                ...prev,
+                                [s.id]: { ...draft, doctorPhone: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.45rem', maxWidth: 340 }}>
+                        <div className="field-group" style={{ flex: 1 }}>
+                          <label className="field-label">Inicio (h)</label>
+                          <input
+                            type="number"
+                            className="input"
+                            min={0}
+                            max={23}
+                            value={draft.startHour}
+                            onChange={(e) =>
+                              setSpecEdits((prev) => ({
+                                ...prev,
+                                [s.id]: { ...draft, startHour: Number(e.target.value) },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="field-group" style={{ flex: 1 }}>
+                          <label className="field-label">Fin (h)</label>
+                          <input
+                            type="number"
+                            className="input"
+                            min={1}
+                            max={24}
+                            value={draft.endHour}
+                            onChange={(e) =>
+                              setSpecEdits((prev) => ({
+                                ...prev,
+                                [s.id]: { ...draft, endHour: Number(e.target.value) },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="field-group" style={{ flex: 1 }}>
+                          <label className="field-label">Min</label>
+                          <input
+                            type="number"
+                            className="input"
+                            min={10}
+                            max={120}
+                            value={draft.durationMinutes}
+                            onChange={(e) =>
+                              setSpecEdits((prev) => ({
+                                ...prev,
+                                [s.id]: { ...draft, durationMinutes: Number(e.target.value) },
+                              }))
+                            }
+                          />
                         </div>
                       </div>
                     </div>
@@ -801,6 +827,7 @@ export function AdminPanel({
                       name: newSpecName.trim(),
                       doctorName: newSpecDoctor.trim(),
                       doctorEmail: newSpecEmail.trim().toLowerCase(),
+                      doctorPhone: newSpecPhone.trim(),
                       startHour: newSpecStart,
                       endHour: newSpecEnd,
                       durationMinutes: newSpecDuration,
@@ -808,6 +835,7 @@ export function AdminPanel({
                     setNewSpecName('');
                     setNewSpecDoctor('');
                     setNewSpecEmail('');
+                    setNewSpecPhone('');
                   } finally {
                     setCreatingSpec(false);
                   }
@@ -829,19 +857,23 @@ export function AdminPanel({
                     <label className="field-label">Correo de Google del doctor (opcional)</label>
                     <input className="input" type="email" value={newSpecEmail} onChange={(e) => setNewSpecEmail(e.target.value)} placeholder="doctor@gmail.com" />
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <div className="field-group" style={{ flex: 1 }}>
-                      <label className="field-label">Inicio</label>
-                      <input className="input" type="number" min={0} max={23} value={newSpecStart} onChange={(e) => setNewSpecStart(Number(e.target.value))} />
-                    </div>
-                    <div className="field-group" style={{ flex: 1 }}>
-                      <label className="field-label">Fin</label>
-                      <input className="input" type="number" min={1} max={24} value={newSpecEnd} onChange={(e) => setNewSpecEnd(Number(e.target.value))} />
-                    </div>
-                    <div className="field-group" style={{ flex: 1 }}>
-                      <label className="field-label">Min</label>
-                      <input className="input" type="number" min={10} max={120} value={newSpecDuration} onChange={(e) => setNewSpecDuration(Number(e.target.value))} />
-                    </div>
+                  <div className="field-group">
+                    <label className="field-label">WhatsApp del doctor (opcional)</label>
+                    <input className="input" type="tel" value={newSpecPhone} onChange={(e) => setNewSpecPhone(e.target.value)} placeholder="Ej. 5555-1234" />
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', maxWidth: 340 }}>
+                  <div className="field-group" style={{ flex: 1 }}>
+                    <label className="field-label">Inicio</label>
+                    <input className="input" type="number" min={0} max={23} value={newSpecStart} onChange={(e) => setNewSpecStart(Number(e.target.value))} />
+                  </div>
+                  <div className="field-group" style={{ flex: 1 }}>
+                    <label className="field-label">Fin</label>
+                    <input className="input" type="number" min={1} max={24} value={newSpecEnd} onChange={(e) => setNewSpecEnd(Number(e.target.value))} />
+                  </div>
+                  <div className="field-group" style={{ flex: 1 }}>
+                    <label className="field-label">Min</label>
+                    <input className="input" type="number" min={10} max={120} value={newSpecDuration} onChange={(e) => setNewSpecDuration(Number(e.target.value))} />
                   </div>
                 </div>
                 <div>

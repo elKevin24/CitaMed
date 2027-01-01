@@ -37,6 +37,7 @@ import {
   createSpecialty,
   decideAccessRequest,
   fetchCurrentUserProfile,
+  fetchSpecialtyContacts,
   listAccessRequests,
   listStaffMembers,
   removeStaffMember,
@@ -88,6 +89,7 @@ import type {
   RecurrenceType,
   SlotAvailability,
   Specialty,
+  SpecialtyContact,
   StaffMember,
   UserProfile,
 } from './types';
@@ -143,6 +145,7 @@ export function App() {
 
   const [staffMembers, setStaffMembers] = useState<StaffMember[]>([]);
   const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
+  const [specialtyContacts, setSpecialtyContacts] = useState<Record<string, SpecialtyContact>>({});
 
   const [bookingSlot, setBookingSlot] = useState<{
     mode: 'public' | 'reception';
@@ -248,6 +251,7 @@ export function App() {
         setAdminAppointments([]);
         setStaffMembers([]);
         setAccessRequests([]);
+        setSpecialtyContacts({});
         setActiveTab('agenda');
         return;
       }
@@ -440,9 +444,14 @@ export function App() {
   const handleRefreshTeam = useCallback(async () => {
     if (!profile?.isStaff) return;
     try {
-      const [staff, requests] = await Promise.all([listStaffMembers(), listAccessRequests()]);
+      const [staff, requests, contacts] = await Promise.all([
+        listStaffMembers(),
+        listAccessRequests(),
+        fetchSpecialtyContacts(),
+      ]);
       setStaffMembers(staff);
       setAccessRequests(requests);
+      setSpecialtyContacts(contacts);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'No se pudo cargar el equipo.');
     }
@@ -491,7 +500,8 @@ export function App() {
   function getAttendeesForAppointment(appt: Appointment): string[] {
     const set = new Set<string>();
     const spec = specialties.find((s) => s.id === appt.specialtyId);
-    if (spec?.doctorEmail) set.add(spec.doctorEmail.toLowerCase());
+    const doctorEmail = specialtyContacts[appt.specialtyId]?.doctorEmail || spec?.doctorEmail || '';
+    if (doctorEmail) set.add(doctorEmail.toLowerCase());
     if (appt.patientEmail) set.add(appt.patientEmail.toLowerCase());
     return [...set];
   }
@@ -1012,6 +1022,7 @@ export function App() {
                 showToast('success', 'Contacto y WhatsApp actualizados.');
               }}
               specialties={specialties}
+              specialtyContacts={specialtyContacts}
               visibleSpecialties={visibleSpecialties}
               appointments={adminAppointments}
               loadingAppointments={loadingAdminAppts}
@@ -1075,9 +1086,15 @@ export function App() {
               }}
               onUpdateSpecialty={async (specialtyId, payload) => {
                 const res = await updateSpecialty(specialtyId, payload);
+                if (res.contact) {
+                  setSpecialtyContacts((prev) => ({
+                    ...prev,
+                    [specialtyId]: res.contact!,
+                  }));
+                }
                 showToast(
                   'success',
-                  res.warning || 'Horario actualizado hacia adelante.'
+                  res.warning || 'Horario y contacto privado actualizados.'
                 );
               }}
             />
