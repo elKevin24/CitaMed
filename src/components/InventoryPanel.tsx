@@ -214,13 +214,22 @@ export function InventoryPanel({ profile, visibleSpecialties, onNotify }: Invent
     }
   }
 
-  async function handleReverse(mov: InventoryMovement) {
-    const reason = window.prompt(`Motivo de anulación para "${mov.itemName}" (${mov.delta > 0 ? `+${mov.delta}` : mov.delta}):`);
-    if (!reason || reason.trim().length < 3) return;
-    setReversingId(mov.id);
+  const [reverseTarget, setReverseTarget] = useState<InventoryMovement | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+
+  async function confirmReverse(e: React.FormEvent) {
+    e.preventDefault();
+    if (!reverseTarget) return;
+    if (reverseReason.trim().length < 3) {
+      onNotify('error', 'Indica el motivo de la anulación (mínimo 3 caracteres).');
+      return;
+    }
+    setReversingId(reverseTarget.id);
     try {
-      await reverseInventoryMovement(mov.id, reason.trim());
+      await reverseInventoryMovement(reverseTarget.id, reverseReason.trim());
       onNotify('success', 'Movimiento anulado y stock restaurado en Kardex.');
+      setReverseTarget(null);
+      setReverseReason('');
       if (kardexItem) {
         const list = await listInventoryMovements(kardexItem.id);
         setMovements(list);
@@ -572,7 +581,10 @@ export function InventoryPanel({ profile, visibleSpecialties, onNotify }: Invent
                             type="button"
                             className="btn btn-danger-soft btn-sm"
                             disabled={reversingId === mov.id}
-                            onClick={() => void handleReverse(mov)}
+                            onClick={() => {
+                              setReverseTarget(mov);
+                              setReverseReason('');
+                            }}
                           >
                             <RotateCcw size={13} />
                             Anular
@@ -587,6 +599,71 @@ export function InventoryPanel({ profile, visibleSpecialties, onNotify }: Invent
             <div className="modal-footer">
               <button type="button" className="btn btn-secondary" onClick={() => setKardexItem(null)}>Cerrar</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {reverseTarget && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reverse-mov-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !reversingId) setReverseTarget(null);
+          }}
+        >
+          <div className="modal" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <h3 id="reverse-mov-title">Anular movimiento de Kardex</h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setReverseTarget(null)}
+                disabled={Boolean(reversingId)}
+                aria-label="Cerrar"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={confirmReverse}>
+              <div className="modal-body">
+                <div className="booking-summary">
+                  <strong>{reverseTarget.itemName}</strong> ·{' '}
+                  {reverseTarget.delta > 0 ? `+${reverseTarget.delta}` : reverseTarget.delta}{' '}
+                  ({MOVEMENT_LABELS[reverseTarget.type]})
+                </div>
+                <div className="field-group">
+                  <label htmlFor="reverse-reason-input" className="field-label">
+                    Motivo de la anulación
+                  </label>
+                  <input
+                    id="reverse-reason-input"
+                    type="text"
+                    className="input"
+                    value={reverseReason}
+                    onChange={(e) => setReverseReason(e.target.value)}
+                    placeholder="Ej. Error de cantidad al registrar dispensación"
+                    minLength={3}
+                    maxLength={240}
+                    required
+                  />
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setReverseTarget(null)}
+                  disabled={Boolean(reversingId)}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn btn-danger-soft" disabled={Boolean(reversingId)}>
+                  {reversingId ? 'Anulando...' : 'Confirmar anulación'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

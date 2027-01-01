@@ -3068,6 +3068,13 @@ app.post('/api/inventory/movements/:id/reverse', requireAuth, requireStaff, asyn
         throw err;
       }
 
+      let encRef = null;
+      let encSnap = null;
+      if (orig.type === 'dispensacion_receta' && orig.encounterId) {
+        encRef = db.collection('clinicalEncounters').doc(orig.encounterId);
+        encSnap = await tx.get(encRef);
+      }
+
       const revRef = db.collection('inventoryMovements').doc();
       const revDoc = {
         itemId: orig.itemId,
@@ -3094,6 +3101,19 @@ app.post('/api/inventory/movements/:id/reverse', requireAuth, requireStaff, asyn
       tx.update(itemRef, { currentStock: newStock, updatedAt: nowIso, updatedBy: author });
       tx.update(movRef, { reversedByMovementId: revRef.id });
       tx.set(revRef, revDoc);
+
+      if (encRef && encSnap?.exists) {
+        const encData = encSnap.data();
+        if (Array.isArray(encData.prescriptions)) {
+          const nextRx = encData.prescriptions.map((p) =>
+            p.dispensedMovementId === movementId ? { ...p, dispensedMovementId: '' } : p
+          );
+          tx.update(encRef, { prescriptions: nextRx, updatedAt: nowIso, updatedBy: author });
+        }
+      }
+      if (orig.idempotencyKey) {
+        tx.delete(db.collection('inventoryIdempotency').doc(orig.idempotencyKey));
+      }
 
       return {
         item: { id: orig.itemId, ...item, currentStock: newStock, updatedAt: nowIso },
@@ -3130,5 +3150,5 @@ const port = Number(process.env.PORT) || 8080;
 const host = process.env.HOST || (process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
 
 app.listen(port, host, () => {
-  console.log(`CitaMed v3 listening on http://localhost:${port}`);
+  console.log(`CitaMed v4 listening on http://localhost:${port}`);
 });

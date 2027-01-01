@@ -358,13 +358,17 @@ export function ClinicalWorkspace({
       onNotify('error', 'Vincula un artículo del inventario para dispensar.');
       return;
     }
-    const qty = Number(item.quantityToDispense) || 1;
+    const qty = Number(item.quantityToDispense);
+    if (!Number.isFinite(qty) || qty < 1) {
+      onNotify('error', 'Indica una cantidad válida mayor o igual a 1 para dispensar.');
+      return;
+    }
     setDispensingId(item.id);
     try {
       const res = await createInventoryMovement({
         itemId: item.inventoryItemId,
         type: 'dispensacion_receta',
-        quantity: qty,
+        quantity: Math.floor(qty),
         reason: `Dispensado en receta (${selectedPatient.fullName})`,
         encounterId: activeEncounterId,
         prescriptionItemId: item.id,
@@ -372,15 +376,28 @@ export function ClinicalWorkspace({
         idempotencyKey: `disp_${activeEncounterId}_${item.id}`,
       });
       if (res.movement) {
+        const movId = res.movement.id;
         setPrescriptions((prev) =>
-          prev.map((p) => (p.id === item.id ? { ...p, dispensedMovementId: res.movement!.id } : p))
+          prev.map((p) => (p.id === item.id ? { ...p, dispensedMovementId: movId } : p))
+        );
+        setEncounters((prev) =>
+          prev.map((enc) =>
+            enc.id === activeEncounterId
+              ? {
+                  ...enc,
+                  prescriptions: (enc.prescriptions || []).map((p) =>
+                    p.id === item.id ? { ...p, dispensedMovementId: movId } : p
+                  ),
+                }
+              : enc
+          )
         );
       }
       onNotify(
         'success',
         res.duplicate
           ? 'Esta receta ya había sido dispensada (no se descontó doble).'
-          : `Se descontaron ${qty} unidad(es) de inventario y se registró en Kardex.`
+          : `Se descontaron ${Math.floor(qty)} unidad(es) de inventario y se registró en Kardex.`
       );
       const inv = await listInventoryItems();
       setInventoryItems(inv.filter((i) => i.scope === 'general' || i.scope === activeSpecialtyId));
