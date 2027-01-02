@@ -12,6 +12,8 @@ const __dirname = path.dirname(__filename);
 
 const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
+const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+const APP_VERSION = pkgJson.version || '4.1.0';
 
 const ADMIN_EMAIL = 'kevcordon5@gmail.com';
 const ALLOWED_STATUSES = new Set(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada']);
@@ -27,7 +29,23 @@ const ALLOWED_INVENTORY_CATEGORIES = new Set(['medicamento', 'insumo', 'laborato
 const ALLOWED_INVENTORY_UNITS = new Set(['unidad', 'tableta', 'ampolla', 'frasco', 'caja', 'blister']);
 const ALLOWED_MOVEMENT_TYPES = new Set(['entrada', 'consumo_consulta', 'dispensacion_receta', 'ajuste']);
 const DATE_RE = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
+const BIRTH_DATE_RE = /^(19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}$/;
 const TIME_RE = /^[0-9]{2}:[0-9]{2}$/;
+
+function isValidIsoDate(iso, regex = DATE_RE) {
+  if (typeof iso !== 'string' || !regex.test(iso)) return false;
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function parseStrictInt(raw, fallback) {
+  const val = raw === undefined || raw === null || raw === '' ? fallback : Number(raw);
+  if (!Number.isFinite(val) || !Number.isInteger(val)) return null;
+  return val;
+}
 const SLUG_RE = /^[a-z0-9-]{2,50}$/;
 const SLOT_ID_RE = /^[a-z0-9-]+_20[0-9]{2}-[0-9]{2}-[0-9]{2}_[0-9]{4}$/;
 const EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -653,13 +671,15 @@ async function createAppointmentsTransactional({
 
 const app = express();
 app.disable('x-powered-by');
+// Cloud Run terminates TLS at the first load balancer hop.
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '48kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'citamed',
-    version: '4.0.0',
+    version: APP_VERSION,
     timestamp: new Date().toISOString(),
   });
 });
@@ -692,10 +712,7 @@ app.post('/api/bootstrap', async (_req, res) => {
 // ============================================================
 app.post('/api/public/appointments', async (req, res) => {
   try {
-    const ip =
-      String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
-      req.socket?.remoteAddress ||
-      'unknown';
+    const ip = req.ip || req.socket?.remoteAddress || 'unknown';
     if (!checkPublicRateLimit(ip)) {
       return res.status(429).json({
         error: 'Se alcanzó el límite temporal de solicitudes desde esta conexión. Intenta más tarde o escríbenos por WhatsApp.',
@@ -711,10 +728,17 @@ app.post('/api/public/appointments', async (req, res) => {
     const reason = sanitizeText(req.body?.reason, 300);
     const modality = ALLOWED_MODALITIES.has(req.body?.modality) ? req.body.modality : 'presencial';
     const recurrence = ALLOWED_RECURRENCES.has(req.body?.recurrence) ? req.body.recurrence : 'unica';
-    const rawOccurrences = Number(req.body?.occurrences ?? 1);
-    const occurrences = recurrence === 'unica' ? 1 : Math.max(2, Math.min(8, Math.floor(rawOccurrences || 2)));
+    const parsedOccurrences =
+      recurrence === 'unica' ? 1 : parseStrictInt(req.body?.occurrences, 2);
+    if (
+      recurrence !== 'unica' &&
+      (parsedOccurrences === null || parsedOccurrences < 2 || parsedOccurrences > 8)
+    ) {
+      return res.status(400).json({ error: 'La cantidad de sesiones debe ser un número entero entre 2 y 8.' });
+    }
+    const occurrences = parsedOccurrences;
 
-    if (!SLUG_RE.test(specialtyId) || !DATE_RE.test(date) || !TIME_RE.test(time)) {
+    if (!SLUG_RE.test(specialtyId) || !isValidIsoDate(date) || !TIME_RE.test(time)) {
       return res.status(400).json({ error: 'Especialidad, fecha u hora no válida.' });
     }
     if (date < getClinicTodayIso()) {
@@ -799,11 +823,18 @@ app.post('/api/appointments', requireAuth, requireStaff, async (req, res) => {
     const bookingChannel = ALLOWED_CHANNELS.has(req.body?.bookingChannel) ? req.body.bookingChannel : 'llamada';
     const modality = ALLOWED_MODALITIES.has(req.body?.modality) ? req.body.modality : 'presencial';
     const recurrence = ALLOWED_RECURRENCES.has(req.body?.recurrence) ? req.body.recurrence : 'unica';
-    const rawOccurrences = Number(req.body?.occurrences ?? 1);
-    const occurrences = recurrence === 'unica' ? 1 : Math.max(2, Math.min(12, Math.floor(rawOccurrences || 2)));
+    const parsedOccurrences =
+      recurrence === 'unica' ? 1 : parseStrictInt(req.body?.occurrences, 2);
+    if (
+      recurrence !== 'unica' &&
+      (parsedOccurrences === null || parsedOccurrences < 2 || parsedOccurrences > 12)
+    ) {
+      return res.status(400).json({ error: 'La cantidad de sesiones debe ser un número entero entre 2 y 12.' });
+    }
+    const occurrences = parsedOccurrences;
     const skipConflicts = Boolean(req.body?.skipConflicts);
 
-    if (!SLUG_RE.test(specialtyId) || !DATE_RE.test(date) || !TIME_RE.test(time)) {
+    if (!SLUG_RE.test(specialtyId) || !isValidIsoDate(date) || !TIME_RE.test(time)) {
       return res.status(400).json({ error: 'Especialidad, fecha u hora no válida.' });
     }
     if (date < getClinicTodayIso()) {
@@ -920,7 +951,7 @@ app.patch('/api/appointments/:id/reschedule', requireAuth, requireStaff, async (
     const requestedSpecialtyId = req.body?.specialtyId ? sanitizeText(req.body.specialtyId, 50) : '';
     const scope = req.body?.scope === 'series' ? 'series' : 'single';
 
-    if (!appointmentId || !DATE_RE.test(newDate) || !TIME_RE.test(newTime)) {
+    if (!appointmentId || !isValidIsoDate(newDate) || !TIME_RE.test(newTime)) {
       return res.status(400).json({ error: 'Datos de reagendamiento no válidos.' });
     }
     if (newDate < getClinicTodayIso()) {
@@ -1261,7 +1292,7 @@ app.post('/api/admin/close-day', requireAuth, requireStaff, async (req, res) => 
       sanitizeText(req.body?.blockLabel || 'Agenda cerrada por fuerza mayor', 80) ||
       'Agenda cerrada por fuerza mayor';
 
-    if (!SLUG_RE.test(specialtyId) || !DATE_RE.test(date)) {
+    if (!SLUG_RE.test(specialtyId) || !isValidIsoDate(date)) {
       return res.status(400).json({ error: 'Especialidad o fecha no válida.' });
     }
     if (date < getClinicTodayIso()) {
@@ -1384,7 +1415,7 @@ app.post('/api/admin/blocks', requireAuth, requireStaff, async (req, res) => {
     const blockLabel = sanitizeText(req.body?.blockLabel || 'Horario bloqueado', 80) || 'Horario bloqueado';
     const rawTimes = Array.isArray(req.body?.times) ? req.body.times : [];
 
-    if (!SLUG_RE.test(specialtyId) || !DATE_RE.test(date)) {
+    if (!SLUG_RE.test(specialtyId) || !isValidIsoDate(date)) {
       return res.status(400).json({ error: 'Especialidad o fecha no válida.' });
     }
     if (date < getClinicTodayIso()) {
@@ -1540,77 +1571,102 @@ app.post('/api/admin/specialties', requireAuth, requireDirectorOrAdmin, async (r
     const doctorEmail = normalizeEmail(req.body?.doctorEmail);
     const doctorPhone = sanitizeText(req.body?.doctorPhone || '', 30);
     const description = sanitizeText(req.body?.description || `Consulta médica de ${name}.`, 240);
-    const durationMinutes = Math.max(10, Math.min(120, Number(req.body?.durationMinutes) || 30));
-    const startHour = Math.max(0, Math.min(23, Number(req.body?.startHour) || 8));
-    const endHour = Math.max(startHour + 1, Math.min(24, Number(req.body?.endHour) || 17));
+    const durationMinutes = parseStrictInt(req.body?.durationMinutes, 30);
+    const startHour = parseStrictInt(req.body?.startHour, 8);
+    const endHour = parseStrictInt(req.body?.endHour, 17);
     const rawId = sanitizeText(req.body?.id, 50) || slugifySpecialty(name);
 
     if (!name || !doctorName || !SLUG_RE.test(rawId)) {
       return res.status(400).json({ error: 'Ingresa nombre de especialidad y médico válidos.' });
+    }
+    if (
+      durationMinutes === null ||
+      durationMinutes < 10 ||
+      durationMinutes > 120 ||
+      startHour === null ||
+      startHour < 0 ||
+      startHour > 23 ||
+      endHour === null ||
+      endHour <= startHour ||
+      endHour > 24
+    ) {
+      return res.status(400).json({
+        error: 'Horario o duración inválidos. Usa horas enteras (0-23, fin mayor a inicio hasta 24) y duración de 10 a 120 min.',
+      });
     }
     if (doctorEmail && !EMAIL_RE.test(doctorEmail)) {
       return res.status(400).json({ error: 'El correo del médico no es válido.' });
     }
 
     const ref = db.collection('specialties').doc(rawId);
-    const existing = await ref.get();
-    if (existing.exists) {
-      return res.status(409).json({ error: 'Ya existe una especialidad con ese identificador.' });
-    }
-
-    const allSnap = await db.collection('specialties').limit(40).get();
+    const contactRef = db.collection('specialtyContacts').doc(rawId);
+    const staffRef = doctorEmail ? db.collection('staff').doc(doctorEmail) : null;
     const nowIso = new Date().toISOString();
-    const specDoc = {
-      id: rawId,
-      name,
-      doctorName,
-      description,
-      durationMinutes,
-      startHour,
-      endHour,
-      active: true,
-      displayOrder: allSnap.size + 1,
-    };
 
-    const batch = db.batch();
-    batch.set(ref, specDoc);
-    batch.set(db.collection('specialtyContacts').doc(rawId), {
-      doctorEmail,
-      doctorPhone,
-      updatedAt: nowIso,
+    const specDoc = await db.runTransaction(async (tx) => {
+      const [existing, allSnap, existingStaff] = await Promise.all([
+        tx.get(ref),
+        tx.get(db.collection('specialties').limit(40)),
+        staffRef ? tx.get(staffRef) : Promise.resolve(null),
+      ]);
+      if (existing.exists) {
+        const err = new Error('Ya existe una especialidad con ese identificador.');
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const nextSpecDoc = {
+        id: rawId,
+        name,
+        doctorName,
+        description,
+        durationMinutes,
+        startHour,
+        endHour,
+        active: true,
+        displayOrder: allSnap.size + 1,
+      };
+
+      tx.set(ref, nextSpecDoc);
+      tx.set(contactRef, {
+        doctorEmail,
+        doctorPhone,
+        updatedAt: nowIso,
+      });
+
+      // If doctor email provided, automatically grant 'medico' role scoped to this new specialty
+      if (staffRef) {
+        if (existingStaff?.exists) {
+          tx.update(staffRef, {
+            specialtyIds: FieldValue.arrayUnion(rawId),
+            active: true,
+            updatedAt: nowIso,
+          });
+        } else {
+          tx.set(staffRef, {
+            email: doctorEmail,
+            name: doctorName,
+            role: 'medico',
+            specialtyIds: [rawId],
+            canApproveClinicChanges: false,
+            active: true,
+            addedBy: req.user.email,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+        }
+      }
+      return nextSpecDoc;
     });
 
-    // If doctor email provided, automatically grant 'medico' role scoped to this new specialty
-    if (doctorEmail) {
-      const staffRef = db.collection('staff').doc(doctorEmail);
-      const staffSnap = await staffRef.get();
-      if (staffSnap.exists) {
-        batch.update(staffRef, {
-          specialtyIds: FieldValue.arrayUnion(rawId),
-          active: true,
-          updatedAt: nowIso,
-        });
-      } else {
-        batch.set(staffRef, {
-          email: doctorEmail,
-          name: doctorName,
-          role: 'medico',
-          specialtyIds: [rawId],
-          canApproveClinicChanges: false,
-          active: true,
-          addedBy: req.user.email,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        });
-      }
-    }
-
-    await batch.commit();
     return res.status(201).json({
       specialty: specDoc,
       contact: { doctorEmail, doctorPhone },
     });
   } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
     console.error('Create specialty error:', err);
     return res.status(500).json({ error: 'No se pudo crear la especialidad.' });
   }
@@ -1759,41 +1815,43 @@ app.post('/api/admin/staff', requireAuth, requireDoctorOrAdmin, async (req, res)
     }
 
     const ref = db.collection('staff').doc(email);
-    const existing = await ref.get();
     const nowIso = new Date().toISOString();
 
-    let staffDoc;
-    if (existing.exists) {
-      const prev = existing.data();
-      const mergedIds = [...new Set([...(Array.isArray(prev.specialtyIds) ? prev.specialtyIds : []), ...specialtyIds])];
-      staffDoc = {
-        ...prev,
-        email,
-        name: req.user.isAdmin || req.user.canApproveClinicChanges ? name || prev.name : prev.name || name,
-        role: req.user.isAdmin || req.user.canApproveClinicChanges ? role : prev.role,
-        specialtyIds: mergedIds,
-        canApproveClinicChanges:
-          req.user.isAdmin || req.user.canApproveClinicChanges
-            ? canApproveClinicChanges
-            : Boolean(prev.canApproveClinicChanges),
-        active: true,
-        updatedAt: nowIso,
-      };
-      await ref.set(staffDoc);
-    } else {
-      staffDoc = {
-        email,
-        name,
-        role,
-        specialtyIds,
-        canApproveClinicChanges,
-        active: true,
-        addedBy: req.user.email,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      await ref.set(staffDoc);
-    }
+    const staffDoc = await db.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      let nextDoc;
+      if (existing.exists) {
+        const prev = existing.data();
+        const mergedIds = [...new Set([...(Array.isArray(prev.specialtyIds) ? prev.specialtyIds : []), ...specialtyIds])];
+        nextDoc = {
+          ...prev,
+          email,
+          name: req.user.isAdmin || req.user.canApproveClinicChanges ? name || prev.name : prev.name || name,
+          role: req.user.isAdmin || req.user.canApproveClinicChanges ? role : prev.role,
+          specialtyIds: mergedIds,
+          canApproveClinicChanges:
+            req.user.isAdmin || req.user.canApproveClinicChanges
+              ? canApproveClinicChanges
+              : Boolean(prev.canApproveClinicChanges),
+          active: true,
+          updatedAt: nowIso,
+        };
+      } else {
+        nextDoc = {
+          email,
+          name,
+          role,
+          specialtyIds,
+          canApproveClinicChanges,
+          active: true,
+          addedBy: req.user.email,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
+      tx.set(ref, nextDoc);
+      return nextDoc;
+    });
 
     return res.status(201).json({ member: { id: email, ...staffDoc } });
   } catch (err) {
@@ -1815,43 +1873,52 @@ app.delete('/api/admin/staff/:email', requireAuth, requireDoctorOrAdmin, async (
       return res.status(400).json({ error: 'No puedes revocar tu propio acceso desde aquí.' });
     }
     const ref = db.collection('staff').doc(email);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      return res.json({ ok: true, email, removedCompletely: true });
-    }
-    const data = snap.data();
-    const currentSpecs = Array.isArray(data.specialtyIds) ? data.specialtyIds : [];
-
-    // If a doctor (non-director) removes a secretary or nurse, ONLY unlink their own specialtyIds!
-    if (!req.user.isAdmin && !req.user.canApproveClinicChanges) {
-      if (data.role === 'medico') {
-        return res.status(403).json({ error: 'Solo el Médico Director o administrador puede dar de baja a otro médico.' });
+    const outcome = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        return { ok: true, email, removedCompletely: true };
       }
-      const specsToRemove = unlinkSpecialtyId
-        ? [unlinkSpecialtyId].filter((id) => req.user.specialtyIds.includes(id))
-        : req.user.specialtyIds;
-      const remaining = currentSpecs.filter((id) => !specsToRemove.includes(id));
+      const data = snap.data();
+      const currentSpecs = Array.isArray(data.specialtyIds) ? data.specialtyIds : [];
 
-      if (remaining.length > 0) {
-        await ref.update({ specialtyIds: remaining, updatedAt: new Date().toISOString() });
-        return res.json({ ok: true, email, removedCompletely: false, remainingSpecialtyIds: remaining });
+      // If a doctor (non-director) removes a secretary or nurse, ONLY unlink their own specialtyIds!
+      if (!req.user.isAdmin && !req.user.canApproveClinicChanges) {
+        if (data.role === 'medico') {
+          const err = new Error('Solo el Médico Director o administrador puede dar de baja a otro médico.');
+          err.statusCode = 403;
+          throw err;
+        }
+        const specsToRemove = unlinkSpecialtyId
+          ? [unlinkSpecialtyId].filter((id) => req.user.specialtyIds.includes(id))
+          : req.user.specialtyIds;
+        const remaining = currentSpecs.filter((id) => !specsToRemove.includes(id));
+
+        if (remaining.length > 0) {
+          tx.update(ref, { specialtyIds: remaining, updatedAt: new Date().toISOString() });
+          return { ok: true, email, removedCompletely: false, remainingSpecialtyIds: remaining };
+        }
+        tx.delete(ref);
+        return { ok: true, email, removedCompletely: true };
       }
-      await ref.delete();
-      return res.json({ ok: true, email, removedCompletely: true });
-    }
 
-    // Admin/Director can either unlink one specialty or remove completely
-    if (unlinkSpecialtyId && SLUG_RE.test(unlinkSpecialtyId)) {
-      const remaining = currentSpecs.filter((id) => id !== unlinkSpecialtyId);
-      if (remaining.length > 0) {
-        await ref.update({ specialtyIds: remaining, updatedAt: new Date().toISOString() });
-        return res.json({ ok: true, email, removedCompletely: false, remainingSpecialtyIds: remaining });
+      // Admin/Director can either unlink one specialty or remove completely
+      if (unlinkSpecialtyId && SLUG_RE.test(unlinkSpecialtyId)) {
+        const remaining = currentSpecs.filter((id) => id !== unlinkSpecialtyId);
+        if (remaining.length > 0) {
+          tx.update(ref, { specialtyIds: remaining, updatedAt: new Date().toISOString() });
+          return { ok: true, email, removedCompletely: false, remainingSpecialtyIds: remaining };
+        }
       }
-    }
 
-    await ref.delete();
-    return res.json({ ok: true, email, removedCompletely: true });
+      tx.delete(ref);
+      return { ok: true, email, removedCompletely: true };
+    });
+
+    return res.json(outcome);
   } catch (err) {
+    if (err?.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message });
+    }
     console.error('Delete staff error:', err);
     return res.status(500).json({ error: 'No se pudo actualizar el acceso del integrante.' });
   }
@@ -1911,12 +1978,27 @@ app.post('/api/team/requests', requireAuth, requireStaff, async (req, res) => {
     if (type === 'add_doctor') {
       const sName = sanitizeText(req.body?.specialtyPayload?.name, 80);
       const dName = sanitizeText(req.body?.specialtyPayload?.doctorName || targetName, 80);
-      const startHour = Math.max(0, Math.min(23, Number(req.body?.specialtyPayload?.startHour) || 8));
-      const endHour = Math.max(startHour + 1, Math.min(24, Number(req.body?.specialtyPayload?.endHour) || 17));
-      const durationMinutes = Math.max(10, Math.min(120, Number(req.body?.specialtyPayload?.durationMinutes) || 30));
+      const startHour = parseStrictInt(req.body?.specialtyPayload?.startHour, 8);
+      const endHour = parseStrictInt(req.body?.specialtyPayload?.endHour, 17);
+      const durationMinutes = parseStrictInt(req.body?.specialtyPayload?.durationMinutes, 30);
       const sId = slugifySpecialty(sName);
       if (!sName || !dName || !SLUG_RE.test(sId)) {
         return res.status(400).json({ error: 'Indica nombre del nuevo doctor y su especialidad.' });
+      }
+      if (
+        startHour === null ||
+        startHour < 0 ||
+        startHour > 23 ||
+        endHour === null ||
+        endHour <= startHour ||
+        endHour > 24 ||
+        durationMinutes === null ||
+        durationMinutes < 10 ||
+        durationMinutes > 120
+      ) {
+        return res.status(400).json({
+          error: 'Horario o duración inválidos. Usa horas enteras (0-23, fin mayor a inicio hasta 24) y duración de 10 a 120 min.',
+        });
       }
       if (targetEmail && !EMAIL_RE.test(targetEmail)) {
         return res.status(400).json({ error: 'El correo del nuevo doctor no es válido.' });
@@ -2246,8 +2328,8 @@ app.post('/api/clinical/patients', requireAuth, requireStaff, async (req, res) =
     if (email && !EMAIL_RE.test(email)) {
       return res.status(400).json({ error: 'El correo electrónico del paciente no es válido.' });
     }
-    if (birthDate && !/^(19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(birthDate)) {
-      return res.status(400).json({ error: 'La fecha de nacimiento debe tener formato YYYY-MM-DD.' });
+    if (birthDate && !isValidIsoDate(birthDate, BIRTH_DATE_RE)) {
+      return res.status(400).json({ error: 'La fecha de nacimiento debe ser una fecha válida (YYYY-MM-DD).' });
     }
 
     const isClinical = isClinicalStaffForSpecialty(req.user, specialtyId);
@@ -2321,7 +2403,7 @@ app.patch('/api/clinical/patients/:id', requireAuth, requireStaff, async (req, r
     if (req.body?.documentId !== undefined) patch.documentId = sanitizeText(req.body.documentId, 40);
     if (req.body?.birthDate !== undefined) {
       const birthDate = sanitizeText(req.body.birthDate, 10);
-      if (birthDate && !/^(19|20)[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(birthDate)) {
+      if (birthDate && !isValidIsoDate(birthDate, BIRTH_DATE_RE)) {
         return res.status(400).json({ error: 'Fecha de nacimiento inválida.' });
       }
       patch.birthDate = birthDate;
@@ -2432,8 +2514,9 @@ app.post('/api/clinical/encounters', requireAuth, requireStaff, async (req, res)
     const specSnap = await db.collection('specialties').doc(specialtyId).get();
     const spec = specSnap.exists ? specSnap.data() : { name: specialtyId, doctorName: '' };
 
-    const date = DATE_RE.test(sanitizeText(req.body?.date, 10))
-      ? sanitizeText(req.body.date, 10)
+    const rawEncounterDate = sanitizeText(req.body?.date, 10);
+    const date = rawEncounterDate && isValidIsoDate(rawEncounterDate)
+      ? rawEncounterDate
       : getClinicTodayIso();
     const appointmentId = sanitizeText(req.body?.appointmentId || '', 128);
     const nowIso = new Date().toISOString();
@@ -2476,7 +2559,7 @@ app.post('/api/clinical/encounters', requireAuth, requireStaff, async (req, res)
       : 'en_triaje';
 
     const nextFollowUpDate = sanitizeText(req.body?.nextFollowUpDate || '', 10);
-    if (nextFollowUpDate && !DATE_RE.test(nextFollowUpDate)) {
+    if (nextFollowUpDate && !isValidIsoDate(nextFollowUpDate)) {
       return res.status(400).json({ error: 'La fecha sugerida de próximo control no es válida.' });
     }
 
@@ -2640,7 +2723,7 @@ app.patch('/api/clinical/encounters/:id', requireAuth, requireStaff, async (req,
 
       if (req.body?.nextFollowUpDate !== undefined) {
         const nextFollowUpDate = sanitizeText(req.body.nextFollowUpDate, 10);
-        if (nextFollowUpDate && !DATE_RE.test(nextFollowUpDate)) {
+        if (nextFollowUpDate && !isValidIsoDate(nextFollowUpDate)) {
           const err = new Error('La fecha sugerida de próximo control no es válida.');
           err.statusCode = 400;
           throw err;
@@ -2752,7 +2835,7 @@ app.post('/api/inventory/items', requireAuth, requireStaff, async (req, res) => 
     if (!Number.isFinite(rawMin) || rawMin < 0 || rawMin > 100_000) {
       return res.status(400).json({ error: 'El stock mínimo debe ser un número válido.' });
     }
-    if (nextExpirationDate && !DATE_RE.test(nextExpirationDate)) {
+    if (nextExpirationDate && !isValidIsoDate(nextExpirationDate)) {
       return res.status(400).json({ error: 'Fecha de vencimiento inválida (YYYY-MM-DD).' });
     }
 
@@ -2906,7 +2989,7 @@ app.post('/api/inventory/movements', requireAuth, requireStaff, async (req, res)
     if (reason.length < 3) {
       return res.status(400).json({ error: 'Indica brevemente el motivo del movimiento.' });
     }
-    if (expirationDate && !DATE_RE.test(expirationDate)) {
+    if (expirationDate && !isValidIsoDate(expirationDate)) {
       return res.status(400).json({ error: 'Fecha de vencimiento inválida (YYYY-MM-DD).' });
     }
     if (type === 'ajuste' && !req.user.isAdmin && req.user.role === 'recepcion') {
@@ -2959,6 +3042,41 @@ app.post('/api/inventory/movements', requireAuth, requireStaff, async (req, res)
       const encRef = encounterId && prescriptionItemId ? db.collection('clinicalEncounters').doc(encounterId) : null;
       if (encRef) {
         encSnap = await tx.get(encRef);
+      }
+
+      if (encRef) {
+        if (!encSnap?.exists) {
+          const err = new Error('La consulta clínica asociada no existe.');
+          err.statusCode = 404;
+          throw err;
+        }
+        const encData = encSnap.data();
+        if (!canAccessSpecialty(req.user, encData.specialtyId)) {
+          const err = new Error('No tienes permiso para dispensar medicamentos en esta especialidad.');
+          err.statusCode = 403;
+          throw err;
+        }
+        if (!Array.isArray(encData.prescriptions)) {
+          const err = new Error('La consulta clínica no tiene una receta válida.');
+          err.statusCode = 400;
+          throw err;
+        }
+        const targetRx = encData.prescriptions.find((p) => p.id === prescriptionItemId);
+        if (!targetRx) {
+          const err = new Error('El medicamento indicado no existe en la receta.');
+          err.statusCode = 404;
+          throw err;
+        }
+        if (targetRx.dispensedMovementId) {
+          const err = new Error('Este medicamento de la receta ya fue dispensado previamente.');
+          err.statusCode = 409;
+          throw err;
+        }
+        if (targetRx.inventoryItemId && targetRx.inventoryItemId !== itemId) {
+          const err = new Error('El artículo seleccionado no coincide con el vinculado en la receta.');
+          err.statusCode = 400;
+          throw err;
+        }
       }
 
       const itemPatch = {
@@ -3120,6 +3238,11 @@ app.post('/api/inventory/movements/:id/reverse', requireAuth, requireStaff, asyn
 
       if (encRef && encSnap?.exists) {
         const encData = encSnap.data();
+        if (!canAccessSpecialty(req.user, encData.specialtyId)) {
+          const err = new Error('No tienes permiso para anular dispensaciones de esta especialidad.');
+          err.statusCode = 403;
+          throw err;
+        }
         if (Array.isArray(encData.prescriptions)) {
           const nextRx = encData.prescriptions.map((p) =>
             p.dispensedMovementId === movementId ? { ...p, dispensedMovementId: '' } : p
@@ -3147,6 +3270,21 @@ app.post('/api/inventory/movements/:id/reverse', requireAuth, requireStaff, asyn
 
 app.all('/api/{*splat}', (_req, res) => {
   res.status(404).json({ error: 'Ruta de API no encontrada.' });
+});
+
+app.use((err, req, res, next) => {
+  if (!err) return next();
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'JSON inválido en la solicitud.' });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'La solicitud excede el tamaño máximo permitido.' });
+  }
+  if (req.path.startsWith('/api/')) {
+    console.error('Unhandled API error:', err?.message || err);
+    return res.status(500).json({ error: 'Error interno del servidor.' });
+  }
+  return next(err);
 });
 
 const distDir = path.join(__dirname, 'dist');

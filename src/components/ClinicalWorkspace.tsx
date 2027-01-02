@@ -608,52 +608,52 @@ export function ClinicalWorkspace({
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
                   <div className="form-row-2">
                     <div className="field-group">
-                      <label className="field-label">Nombre completo</label>
-                      <input className="input" value={patDraft.fullName || ''} onChange={(e) => setPatDraft((p) => ({ ...p, fullName: e.target.value }))} />
+                      <label htmlFor="pat-full-name" className="field-label">Nombre completo</label>
+                      <input id="pat-full-name" className="input" value={patDraft.fullName || ''} onChange={(e) => setPatDraft((p) => ({ ...p, fullName: e.target.value }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">DPI / Código interno</label>
-                      <input className="input" value={patDraft.documentId || ''} onChange={(e) => setPatDraft((p) => ({ ...p, documentId: e.target.value }))} />
-                    </div>
-                  </div>
-                  <div className="form-row-2">
-                    <div className="field-group">
-                      <label className="field-label">Teléfono / WhatsApp</label>
-                      <input className="input" value={patDraft.phone || ''} onChange={(e) => setPatDraft((p) => ({ ...p, phone: e.target.value }))} />
-                    </div>
-                    <div className="field-group">
-                      <label className="field-label">Correo electrónico</label>
-                      <input className="input" value={patDraft.email || ''} onChange={(e) => setPatDraft((p) => ({ ...p, email: e.target.value }))} />
+                      <label htmlFor="pat-document-id" className="field-label">DPI / Código interno</label>
+                      <input id="pat-document-id" className="input" value={patDraft.documentId || ''} onChange={(e) => setPatDraft((p) => ({ ...p, documentId: e.target.value }))} />
                     </div>
                   </div>
                   <div className="form-row-2">
                     <div className="field-group">
-                      <label className="field-label">Fecha de nacimiento</label>
-                      <input type="date" className="input" value={patDraft.birthDate || ''} onChange={(e) => setPatDraft((p) => ({ ...p, birthDate: e.target.value }))} />
+                      <label htmlFor="pat-phone" className="field-label">Teléfono / WhatsApp</label>
+                      <input id="pat-phone" className="input" value={patDraft.phone || ''} onChange={(e) => setPatDraft((p) => ({ ...p, phone: e.target.value }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Contacto de emergencia</label>
-                      <input className="input" value={patDraft.emergencyContact || ''} onChange={(e) => setPatDraft((p) => ({ ...p, emergencyContact: e.target.value }))} />
+                      <label htmlFor="pat-email" className="field-label">Correo electrónico</label>
+                      <input id="pat-email" className="input" value={patDraft.email || ''} onChange={(e) => setPatDraft((p) => ({ ...p, email: e.target.value }))} />
+                    </div>
+                  </div>
+                  <div className="form-row-2">
+                    <div className="field-group">
+                      <label htmlFor="pat-birth-date" className="field-label">Fecha de nacimiento</label>
+                      <input id="pat-birth-date" type="date" className="input" value={patDraft.birthDate || ''} onChange={(e) => setPatDraft((p) => ({ ...p, birthDate: e.target.value }))} />
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor="pat-emergency-contact" className="field-label">Contacto de emergencia</label>
+                      <input id="pat-emergency-contact" className="input" value={patDraft.emergencyContact || ''} onChange={(e) => setPatDraft((p) => ({ ...p, emergencyContact: e.target.value }))} />
                     </div>
                   </div>
                   <div className="field-group">
-                    <label className="field-label">Dirección</label>
-                    <input className="input" value={patDraft.address || ''} onChange={(e) => setPatDraft((p) => ({ ...p, address: e.target.value }))} />
+                    <label htmlFor="pat-address" className="field-label">Dirección</label>
+                    <input id="pat-address" className="input" value={patDraft.address || ''} onChange={(e) => setPatDraft((p) => ({ ...p, address: e.target.value }))} />
                   </div>
                   {isClinical ? (
                     <>
                       <div className="field-group">
-                        <label className="field-label">Alergias (alerta visible)</label>
-                        <input className="input" value={patDraft.allergies || ''} onChange={(e) => setPatDraft((p) => ({ ...p, allergies: e.target.value }))} placeholder="Ej. Penicilina, sulfas..." />
+                        <label htmlFor="pat-allergies" className="field-label">Alergias (alerta visible)</label>
+                        <input id="pat-allergies" className="input" value={patDraft.allergies || ''} onChange={(e) => setPatDraft((p) => ({ ...p, allergies: e.target.value }))} placeholder="Ej. Penicilina, sulfas..." />
                       </div>
                       <div className="form-row-2">
                         <div className="field-group">
-                          <label className="field-label">Antecedentes crónicos</label>
-                          <textarea className="textarea" value={patDraft.chronicConditions || ''} onChange={(e) => setPatDraft((p) => ({ ...p, chronicConditions: e.target.value }))} />
+                          <label htmlFor="pat-chronic" className="field-label">Antecedentes crónicos</label>
+                          <textarea id="pat-chronic" className="textarea" value={patDraft.chronicConditions || ''} onChange={(e) => setPatDraft((p) => ({ ...p, chronicConditions: e.target.value }))} />
                         </div>
                         <div className="field-group">
-                          <label className="field-label">Medicamentos actuales</label>
-                          <textarea className="textarea" value={patDraft.currentMedications || ''} onChange={(e) => setPatDraft((p) => ({ ...p, currentMedications: e.target.value }))} />
+                          <label htmlFor="pat-current-meds" className="field-label">Medicamentos actuales</label>
+                          <textarea id="pat-current-meds" className="textarea" value={patDraft.currentMedications || ''} onChange={(e) => setPatDraft((p) => ({ ...p, currentMedications: e.target.value }))} />
                         </div>
                       </div>
                     </>
@@ -675,47 +675,47 @@ export function ClinicalWorkspace({
                 <div style={{ display: 'grid', gap: '0.85rem' }}>
                   <div className="form-row-2">
                     <div className="field-group">
-                      <label className="field-label">Estado de la atención</label>
-                      <select className="select" value={encStatus} onChange={(e) => setEncStatus(e.target.value as EncounterStatus)}>
+                      <label htmlFor="enc-status" className="field-label">Estado de la atención</label>
+                      <select id="enc-status" className="select" value={encStatus} onChange={(e) => setEncStatus(e.target.value as EncounterStatus)}>
                         <option value="en_triaje">En triaje (enfermería)</option>
                         <option value="en_consulta">En consulta (médico)</option>
                         <option value="finalizada">Finalizada</option>
                       </select>
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Presión arterial (ej. 120/80)</label>
-                      <input className="input" value={vitalsDraft.bloodPressure || ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, bloodPressure: e.target.value }))} placeholder="120/80" />
+                      <label htmlFor="vital-bp" className="field-label">Presión arterial (ej. 120/80)</label>
+                      <input id="vital-bp" className="input" value={vitalsDraft.bloodPressure || ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, bloodPressure: e.target.value }))} placeholder="120/80" />
                     </div>
                   </div>
                   <div className="form-row-2">
                     <div className="field-group">
-                      <label className="field-label">Peso (kg)</label>
-                      <input type="number" step="0.1" className="input" value={vitalsDraft.weightKg ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, weightKg: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <label htmlFor="vital-weight" className="field-label">Peso (kg)</label>
+                      <input id="vital-weight" type="number" step="0.1" className="input" value={vitalsDraft.weightKg ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, weightKg: e.target.value === '' ? null : Number(e.target.value) }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Talla (cm)</label>
-                      <input type="number" step="0.1" className="input" value={vitalsDraft.heightCm ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, heightCm: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <label htmlFor="vital-height" className="field-label">Talla (cm)</label>
+                      <input id="vital-height" type="number" step="0.1" className="input" value={vitalsDraft.heightCm ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, heightCm: e.target.value === '' ? null : Number(e.target.value) }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Temperatura (°C)</label>
-                      <input type="number" step="0.1" className="input" value={vitalsDraft.temperatureC ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, temperatureC: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <label htmlFor="vital-temp" className="field-label">Temperatura (°C)</label>
+                      <input id="vital-temp" type="number" step="0.1" className="input" value={vitalsDraft.temperatureC ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, temperatureC: e.target.value === '' ? null : Number(e.target.value) }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Frecuencia cardíaca (lpm)</label>
-                      <input type="number" className="input" value={vitalsDraft.heartRateBpm ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, heartRateBpm: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <label htmlFor="vital-hr" className="field-label">Frecuencia cardíaca (lpm)</label>
+                      <input id="vital-hr" type="number" className="input" value={vitalsDraft.heartRateBpm ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, heartRateBpm: e.target.value === '' ? null : Number(e.target.value) }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Saturación SpO2 (%)</label>
-                      <input type="number" className="input" value={vitalsDraft.oxygenSatPct ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, oxygenSatPct: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <label htmlFor="vital-spo2" className="field-label">Saturación SpO2 (%)</label>
+                      <input id="vital-spo2" type="number" className="input" value={vitalsDraft.oxygenSatPct ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, oxygenSatPct: e.target.value === '' ? null : Number(e.target.value) }))} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Glucosa (mg/dL)</label>
-                      <input type="number" className="input" value={vitalsDraft.glucoseMgDl ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, glucoseMgDl: e.target.value === '' ? null : Number(e.target.value) }))} />
+                      <label htmlFor="vital-glucose" className="field-label">Glucosa (mg/dL)</label>
+                      <input id="vital-glucose" type="number" className="input" value={vitalsDraft.glucoseMgDl ?? ''} onChange={(e) => setVitalsDraft((v) => ({ ...v, glucoseMgDl: e.target.value === '' ? null : Number(e.target.value) }))} />
                     </div>
                   </div>
                   <div className="field-group">
-                    <label className="field-label">Observaciones de enfermería / medicamentos al ingreso</label>
-                    <textarea className="textarea" value={nursingNotes} onChange={(e) => setNursingNotes(e.target.value)} placeholder="Motivo referido, medicamentos que trae el paciente..." />
+                    <label htmlFor="nursing-notes" className="field-label">Observaciones de enfermería / medicamentos al ingreso</label>
+                    <textarea id="nursing-notes" className="textarea" value={nursingNotes} onChange={(e) => setNursingNotes(e.target.value)} placeholder="Motivo referido, medicamentos que trae el paciente..." />
                   </div>
                   <div>
                     <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void handleSaveEncounter(!activeEncounterId)}>
@@ -738,16 +738,16 @@ export function ClinicalWorkspace({
                     </div>
                   </div>
                   <div className="field-group">
-                    <label className="field-label">Evaluación / Historia clínica</label>
-                    <textarea className="textarea" style={{ minHeight: 110 }} value={clinicalEvolution} onChange={(e) => setClinicalEvolution(e.target.value)} />
+                    <label htmlFor="priv-evolution" className="field-label">Evaluación / Historia clínica</label>
+                    <textarea id="priv-evolution" className="textarea" style={{ minHeight: 110 }} value={clinicalEvolution} onChange={(e) => setClinicalEvolution(e.target.value)} />
                   </div>
                   <div className="field-group">
-                    <label className="field-label">Impresión diagnóstica (CIE-10 opcional)</label>
-                    <input className="input" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} />
+                    <label htmlFor="priv-diagnosis" className="field-label">Impresión diagnóstica (CIE-10 opcional)</label>
+                    <input id="priv-diagnosis" className="input" value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} />
                   </div>
                   <div className="field-group">
-                    <label className="field-label">Notas confidenciales del médico</label>
-                    <textarea className="textarea" style={{ minHeight: 90 }} value={privateDoctorNotes} onChange={(e) => setPrivateDoctorNotes(e.target.value)} />
+                    <label htmlFor="priv-doctor-notes" className="field-label">Notas confidenciales del médico</label>
+                    <textarea id="priv-doctor-notes" className="textarea" style={{ minHeight: 90 }} value={privateDoctorNotes} onChange={(e) => setPrivateDoctorNotes(e.target.value)} />
                   </div>
                   <div>
                     <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void handleSaveEncounter(!activeEncounterId)}>
@@ -929,18 +929,18 @@ export function ClinicalWorkspace({
                   </div>
 
                   <div className="field-group">
-                    <label className="field-label">Indicaciones generales para el paciente</label>
-                    <textarea className="textarea" disabled={!isClinical} value={patientInstructions} onChange={(e) => setPatientInstructions(e.target.value)} />
+                    <label htmlFor="rx-patient-instructions" className="field-label">Indicaciones generales para el paciente</label>
+                    <textarea id="rx-patient-instructions" className="textarea" disabled={!isClinical} value={patientInstructions} onChange={(e) => setPatientInstructions(e.target.value)} />
                   </div>
 
                   <div className="form-row-2">
                     <div className="field-group">
-                      <label className="field-label">Próximo control sugerido</label>
-                      <input type="date" className="input" value={nextFollowUpDate} onChange={(e) => setNextFollowUpDate(e.target.value)} />
+                      <label htmlFor="rx-followup-date" className="field-label">Próximo control sugerido</label>
+                      <input id="rx-followup-date" type="date" className="input" value={nextFollowUpDate} onChange={(e) => setNextFollowUpDate(e.target.value)} />
                     </div>
                     <div className="field-group">
-                      <label className="field-label">Nota para próximo control</label>
-                      <input className="input" value={nextFollowUpNotes} onChange={(e) => setNextFollowUpNotes(e.target.value)} placeholder="Ej. Traer resultado de glucosa" />
+                      <label htmlFor="rx-followup-notes" className="field-label">Nota para próximo control</label>
+                      <input id="rx-followup-notes" className="input" value={nextFollowUpNotes} onChange={(e) => setNextFollowUpNotes(e.target.value)} placeholder="Ej. Traer resultado de glucosa" />
                     </div>
                   </div>
 

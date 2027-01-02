@@ -593,6 +593,7 @@ export function AdminPanel({
                         <input
                           type="text"
                           className="input"
+                          aria-label={`Notas compartidas para ${appt.patientName}`}
                           placeholder="Notas compartidas entre médico y secretarias..."
                           value={currentNote}
                           maxLength={400}
@@ -814,8 +815,9 @@ export function AdminPanel({
                       </div>
                       <div className="form-row-2" style={{ marginTop: '0.45rem' }}>
                         <div className="field-group">
-                          <label className="field-label">Correo del médico (privado · para Google Calendar)</label>
+                          <label htmlFor={`doc-email-${s.id}`} className="field-label">Correo del médico (privado · para Google Calendar)</label>
                           <input
+                            id={`doc-email-${s.id}`}
                             type="email"
                             className="input"
                             value={draft.doctorEmail}
@@ -829,8 +831,9 @@ export function AdminPanel({
                           />
                         </div>
                         <div className="field-group">
-                          <label className="field-label">WhatsApp del médico (privado · aprobaciones)</label>
+                          <label htmlFor={`doc-phone-${s.id}`} className="field-label">WhatsApp del médico (privado · aprobaciones)</label>
                           <input
+                            id={`doc-phone-${s.id}`}
                             type="tel"
                             className="input"
                             value={draft.doctorPhone}
@@ -846,8 +849,9 @@ export function AdminPanel({
                       </div>
                       <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.45rem', maxWidth: 340 }}>
                         <div className="field-group" style={{ flex: 1 }}>
-                          <label className="field-label">Inicio (h)</label>
+                          <label htmlFor={`doc-start-${s.id}`} className="field-label">Inicio (h)</label>
                           <input
+                            id={`doc-start-${s.id}`}
                             type="number"
                             className="input"
                             min={0}
@@ -862,8 +866,9 @@ export function AdminPanel({
                           />
                         </div>
                         <div className="field-group" style={{ flex: 1 }}>
-                          <label className="field-label">Fin (h)</label>
+                          <label htmlFor={`doc-end-${s.id}`} className="field-label">Fin (h)</label>
                           <input
+                            id={`doc-end-${s.id}`}
                             type="number"
                             className="input"
                             min={1}
@@ -878,8 +883,9 @@ export function AdminPanel({
                           />
                         </div>
                         <div className="field-group" style={{ flex: 1 }}>
-                          <label className="field-label">Min</label>
+                          <label htmlFor={`doc-dur-${s.id}`} className="field-label">Min</label>
                           <input
+                            id={`doc-dur-${s.id}`}
                             type="number"
                             className="input"
                             min={10}
@@ -939,36 +945,36 @@ export function AdminPanel({
               >
                 <div className="form-row-2">
                   <div className="field-group">
-                    <label className="field-label">Especialidad</label>
-                    <input className="input" value={newSpecName} onChange={(e) => setNewSpecName(e.target.value)} placeholder="Ej. Neurología" required />
+                    <label htmlFor="new-spec-name" className="field-label">Especialidad</label>
+                    <input id="new-spec-name" className="input" value={newSpecName} onChange={(e) => setNewSpecName(e.target.value)} placeholder="Ej. Neurología" required />
                   </div>
                   <div className="field-group">
-                    <label className="field-label">Nombre del doctor</label>
-                    <input className="input" value={newSpecDoctor} onChange={(e) => setNewSpecDoctor(e.target.value)} placeholder="Ej. Dr. Mario Pérez" required />
+                    <label htmlFor="new-spec-doctor" className="field-label">Nombre del doctor</label>
+                    <input id="new-spec-doctor" className="input" value={newSpecDoctor} onChange={(e) => setNewSpecDoctor(e.target.value)} placeholder="Ej. Dr. Mario Pérez" required />
                   </div>
                 </div>
                 <div className="form-row-2">
                   <div className="field-group">
-                    <label className="field-label">Correo de Google del doctor (opcional)</label>
-                    <input className="input" type="email" value={newSpecEmail} onChange={(e) => setNewSpecEmail(e.target.value)} placeholder="doctor@gmail.com" />
+                    <label htmlFor="new-spec-email" className="field-label">Correo de Google del doctor (opcional)</label>
+                    <input id="new-spec-email" className="input" type="email" value={newSpecEmail} onChange={(e) => setNewSpecEmail(e.target.value)} placeholder="doctor@gmail.com" />
                   </div>
                   <div className="field-group">
-                    <label className="field-label">WhatsApp del doctor (opcional)</label>
-                    <input className="input" type="tel" value={newSpecPhone} onChange={(e) => setNewSpecPhone(e.target.value)} placeholder="Ej. 5555-1234" />
+                    <label htmlFor="new-spec-phone" className="field-label">WhatsApp del doctor (opcional)</label>
+                    <input id="new-spec-phone" className="input" type="tel" value={newSpecPhone} onChange={(e) => setNewSpecPhone(e.target.value)} placeholder="Ej. 5555-1234" />
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', maxWidth: 340 }}>
                   <div className="field-group" style={{ flex: 1 }}>
-                    <label className="field-label">Inicio</label>
-                    <input className="input" type="number" min={0} max={23} value={newSpecStart} onChange={(e) => setNewSpecStart(Number(e.target.value))} />
+                    <label htmlFor="new-spec-start" className="field-label">Inicio</label>
+                    <input id="new-spec-start" className="input" type="number" min={0} max={23} value={newSpecStart} onChange={(e) => setNewSpecStart(Number(e.target.value))} />
                   </div>
                   <div className="field-group" style={{ flex: 1 }}>
-                    <label className="field-label">Fin</label>
-                    <input className="input" type="number" min={1} max={24} value={newSpecEnd} onChange={(e) => setNewSpecEnd(Number(e.target.value))} />
+                    <label htmlFor="new-spec-end" className="field-label">Fin</label>
+                    <input id="new-spec-end" className="input" type="number" min={1} max={24} value={newSpecEnd} onChange={(e) => setNewSpecEnd(Number(e.target.value))} />
                   </div>
                   <div className="field-group" style={{ flex: 1 }}>
-                    <label className="field-label">Min</label>
-                    <input className="input" type="number" min={10} max={120} value={newSpecDuration} onChange={(e) => setNewSpecDuration(Number(e.target.value))} />
+                    <label htmlFor="new-spec-dur" className="field-label">Min</label>
+                    <input id="new-spec-dur" className="input" type="number" min={10} max={120} value={newSpecDuration} onChange={(e) => setNewSpecDuration(Number(e.target.value))} />
                   </div>
                 </div>
                 <div>
