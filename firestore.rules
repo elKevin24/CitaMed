@@ -25,7 +25,6 @@ rules_version = '2';
 //      - id: string (required, immutable, 1..50 chars, matches ^[a-z0-9-]+$, equals specialtyId)
 //      - name: string (required, 1..80 chars)
 //      - doctorName: string (required, 1..80 chars)
-//      - doctorEmail: string (optional, 0..160 chars)
 //      - description: string (required, 1..240 chars)
 //      - durationMinutes: int (required, 10..120)
 //      - startHour: int (required, 0..23)
@@ -325,7 +324,6 @@ service cloud.firestore {
         'id',
         'name',
         'doctorName',
-        'doctorEmail',
         'description',
         'durationMinutes',
         'startHour',
@@ -339,7 +337,6 @@ service cloud.firestore {
              isValidSpecialtySlug(data.id) &&
              isValidBoundedString(data.name, 1, 80) &&
              isValidBoundedString(data.doctorName, 1, 80) &&
-             isValidOptionalBoundedString(data, 'doctorEmail', 0, 160) &&
              isValidBoundedString(data.description, 1, 240) &&
              data.durationMinutes is int &&
              data.durationMinutes >= 10 &&

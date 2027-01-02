@@ -87,7 +87,7 @@ export function CloseDayModal({
             <AlertTriangle size={18} color="#b45309" />
             {result ? 'Día cerrado — Notificar afectados' : 'Cerrar día por imprevisto'}
           </h3>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy} aria-label="Cerrar ventana">
             <X size={18} />
           </button>
         </div>

@@ -12,6 +12,8 @@ const __dirname = path.dirname(__filename);
 
 const firebaseConfigPath = path.join(__dirname, 'firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
+const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+const APP_VERSION = pkgJson.version || '4.1.0';
 
 const ADMIN_EMAIL = 'kevcordon5@gmail.com';
 const ALLOWED_STATUSES = new Set(['pendiente', 'confirmada', 'en_consulta', 'completada', 'cancelada']);
@@ -677,7 +679,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'citamed',
-    version: '4.0.0',
+    version: APP_VERSION,
     timestamp: new Date().toISOString(),
   });
 });

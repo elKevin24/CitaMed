@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -49,19 +49,24 @@ import {
   updateClinicSettings,
   updateSpecialty,
 } from './api';
-import { AdminPanel } from './components/AdminPanel';
 import { BookingModal } from './components/BookingModal';
 import {
   CalendarConfirmModal,
   type PendingCalendarAction,
 } from './components/CalendarConfirmModal';
-import { ClinicalWorkspace } from './components/ClinicalWorkspace';
 import { CloseDayModal } from './components/CloseDayModal';
 import { DoctorDirectory } from './components/DoctorDirectory';
 import { DragDropCalendar } from './components/DragDropCalendar';
-import { InventoryPanel } from './components/InventoryPanel';
 import { PendingRequestsInbox } from './components/PendingRequestsInbox';
 import { RescheduleModal } from './components/RescheduleModal';
+
+const AdminPanel = lazy(() => import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel })));
+const ClinicalWorkspace = lazy(() =>
+  import('./components/ClinicalWorkspace').then((m) => ({ default: m.ClinicalWorkspace }))
+);
+const InventoryPanel = lazy(() =>
+  import('./components/InventoryPanel').then((m) => ({ default: m.InventoryPanel }))
+);
 import {
   auth,
   db,
@@ -138,6 +143,7 @@ export function App() {
 
   const [dayAvailability, setDayAvailability] = useState<SlotAvailability[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(true);
+  const [dataSyncError, setDataSyncError] = useState<string | null>(null);
 
   const [calendarAppointments, setCalendarAppointments] = useState<Appointment[]>([]);
   const [pendingAppointments, setPendingAppointments] = useState<Appointment[]>([]);
@@ -328,9 +334,11 @@ export function App() {
       (snap) => {
         setDayAvailability(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SlotAvailability, 'id'>) })));
         setLoadingSlots(false);
+        setDataSyncError(null);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'slotAvailability');
+        setDataSyncError('No se pudo actualizar la disponibilidad de horarios. Revisa tu conexión.');
         setLoadingSlots(false);
       }
     );
@@ -368,8 +376,12 @@ export function App() {
       q,
       (snap) => {
         setCalendarAppointments(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Appointment, 'id'>) })));
+        setDataSyncError(null);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'appointments')
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'appointments');
+        setDataSyncError('No se pudieron cargar las citas del calendario. Revisa tu conexión o permisos.');
+      }
     );
     return () => unsub();
   }, [profile, activeTab, selectedDate, calendarMode]);
@@ -438,6 +450,7 @@ export function App() {
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'appointments');
+        setDataSyncError('No se pudo sincronizar la lista de citas de gestión. Revisa tu conexión.');
         setLoadingAdminAppts(false);
       }
     );
@@ -773,6 +786,18 @@ export function App() {
       </header>
 
       <main className="container">
+        {dataSyncError && (
+          <div className="alert alert-error" role="alert">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <AlertTriangle size={17} />
+              <span>{dataSyncError}</span>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDataSyncError(null)}>
+              Cerrar
+            </button>
+          </div>
+        )}
+
         {toast && (
           <div className={`alert ${toast.type === 'success' ? 'alert-success' : 'alert-error'}`} role="alert">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -990,21 +1015,23 @@ export function App() {
                 <Calendar size={16} /> Volver al calendario
               </button>
             </div>
-            <ClinicalWorkspace
-              profile={profile}
-              clinicSettings={clinicSettings}
-              visibleSpecialties={visibleSpecialties}
-              initialAppointment={clinicalAppointment}
-              onClearInitialAppointment={() => setClinicalAppointment(null)}
-              onScheduleFollowUp={(spec, suggestedDate) => {
-                setSelectedSpecialtyId(spec.id);
-                setSelectedDate(suggestedDate);
-                setCalendarMode('day');
-                setActiveTab('agenda');
-                showToast('success', `Calendario posicionado en ${suggestedDate} para agendar el control con ${spec.doctorName}.`);
-              }}
-              onNotify={(type, msg) => showToast(type, msg)}
-            />
+            <Suspense fallback={<div className="skeleton-box" style={{ height: 180 }} />}>
+              <ClinicalWorkspace
+                profile={profile}
+                clinicSettings={clinicSettings}
+                visibleSpecialties={visibleSpecialties}
+                initialAppointment={clinicalAppointment}
+                onClearInitialAppointment={() => setClinicalAppointment(null)}
+                onScheduleFollowUp={(spec, suggestedDate) => {
+                  setSelectedSpecialtyId(spec.id);
+                  setSelectedDate(suggestedDate);
+                  setCalendarMode('day');
+                  setActiveTab('agenda');
+                  showToast('success', `Calendario posicionado en ${suggestedDate} para agendar el control con ${spec.doctorName}.`);
+                }}
+                onNotify={(type, msg) => showToast(type, msg)}
+              />
+            </Suspense>
           </>
         )}
 
@@ -1021,11 +1048,13 @@ export function App() {
                 <Calendar size={16} /> Volver al calendario
               </button>
             </div>
-            <InventoryPanel
-              profile={profile}
-              visibleSpecialties={visibleSpecialties}
-              onNotify={(type, msg) => showToast(type, msg)}
-            />
+            <Suspense fallback={<div className="skeleton-box" style={{ height: 180 }} />}>
+              <InventoryPanel
+                profile={profile}
+                visibleSpecialties={visibleSpecialties}
+                onNotify={(type, msg) => showToast(type, msg)}
+              />
+            </Suspense>
           </>
         )}
 
@@ -1043,91 +1072,93 @@ export function App() {
               </button>
             </div>
 
-            <AdminPanel
-              profile={profile}
-              clinicSettings={clinicSettings}
-              onSaveClinicSettings={async (payload) => {
-                const updated = await updateClinicSettings(payload);
-                setClinicSettings(updated);
-                showToast('success', 'Contacto y WhatsApp actualizados.');
-              }}
-              specialties={specialties}
-              specialtyContacts={specialtyContacts}
-              visibleSpecialties={visibleSpecialties}
-              appointments={adminAppointments}
-              loadingAppointments={loadingAdminAppts}
-              adminDateFilter={adminDateFilter}
-              onAdminDateFilterChange={setAdminDateFilter}
-              selectedDate={selectedDate}
-              onSelectedDateChange={setSelectedDate}
-              slotMap={slotMap}
-              onOpenRescheduleModal={(appt) => setRescheduleTarget(appt)}
-              onOpenCloseDay={() => setShowCloseDayModal(true)}
-              onUpdateAppointment={async (id, payload) => {
-                const updated = await adminUpdateAppointment(id, payload);
-                const duration = specialties.find((s) => s.id === updated.specialtyId)?.durationMinutes || 30;
-                const waUrl =
-                  payload.status === 'confirmada'
-                    ? buildPatientWhatsAppConfirmationUrl(updated, clinicSettings, duration)
-                    : null;
-                showToast('success', 'Cita actualizada.', waUrl);
-              }}
-              onBlockSlots={async (payload) => {
-                const res = await adminBlockSlots(payload);
-                showToast('success', `Se bloquearon ${res.blockedCount} bloque(s).`);
-              }}
-              onUnblockSlot={async (slotId) => {
-                await adminUnblockSlot(slotId);
-                showToast('success', 'Bloque liberado.');
-              }}
-              onRequestCalendarSync={queueCalendarSyncAction}
-              staffMembers={staffMembers}
-              accessRequests={accessRequests}
-              onRefreshTeam={handleRefreshTeam}
-              onSaveStaffDirect={async (payload) => {
-                await saveStaffMember(payload);
-                showToast('success', 'Integrante guardado.');
-                await handleRefreshTeam();
-              }}
-              onRemoveStaffDirect={async (email, unlinkSpecialtyId) => {
-                const res = await removeStaffMember(email, unlinkSpecialtyId);
-                showToast(
-                  'success',
-                  res.removedCompletely
-                    ? `Se revocó el acceso de ${email}.`
-                    : `Se desvinculó a ${email} de esta agenda (conserva acceso a sus otros médicos).`
-                );
-                await handleRefreshTeam();
-              }}
-              onSubmitAccessRequest={async (payload) => {
-                await submitAccessRequest(payload);
-                showToast('success', 'Solicitud enviada para aprobación del médico.');
-                await handleRefreshTeam();
-              }}
-              onDecideAccessRequest={async (requestId, decision) => {
-                await decideAccessRequest(requestId, decision);
-                showToast('success', decision === 'approve' ? 'Cambio aprobado y aplicado.' : 'Solicitud rechazada.');
-                await handleRefreshTeam();
-              }}
-              onCreateSpecialty={async (payload) => {
-                await createSpecialty(payload);
-                showToast('success', 'Nuevo doctor / especialidad agregado.');
-                await handleRefreshTeam();
-              }}
-              onUpdateSpecialty={async (specialtyId, payload) => {
-                const res = await updateSpecialty(specialtyId, payload);
-                if (res.contact) {
-                  setSpecialtyContacts((prev) => ({
-                    ...prev,
-                    [specialtyId]: res.contact!,
-                  }));
-                }
-                showToast(
-                  'success',
-                  res.warning || 'Horario y contacto privado actualizados.'
-                );
-              }}
-            />
+            <Suspense fallback={<div className="skeleton-box" style={{ height: 180 }} />}>
+              <AdminPanel
+                profile={profile}
+                clinicSettings={clinicSettings}
+                onSaveClinicSettings={async (payload) => {
+                  const updated = await updateClinicSettings(payload);
+                  setClinicSettings(updated);
+                  showToast('success', 'Contacto y WhatsApp actualizados.');
+                }}
+                specialties={specialties}
+                specialtyContacts={specialtyContacts}
+                visibleSpecialties={visibleSpecialties}
+                appointments={adminAppointments}
+                loadingAppointments={loadingAdminAppts}
+                adminDateFilter={adminDateFilter}
+                onAdminDateFilterChange={setAdminDateFilter}
+                selectedDate={selectedDate}
+                onSelectedDateChange={setSelectedDate}
+                slotMap={slotMap}
+                onOpenRescheduleModal={(appt) => setRescheduleTarget(appt)}
+                onOpenCloseDay={() => setShowCloseDayModal(true)}
+                onUpdateAppointment={async (id, payload) => {
+                  const updated = await adminUpdateAppointment(id, payload);
+                  const duration = specialties.find((s) => s.id === updated.specialtyId)?.durationMinutes || 30;
+                  const waUrl =
+                    payload.status === 'confirmada'
+                      ? buildPatientWhatsAppConfirmationUrl(updated, clinicSettings, duration)
+                      : null;
+                  showToast('success', 'Cita actualizada.', waUrl);
+                }}
+                onBlockSlots={async (payload) => {
+                  const res = await adminBlockSlots(payload);
+                  showToast('success', `Se bloquearon ${res.blockedCount} bloque(s).`);
+                }}
+                onUnblockSlot={async (slotId) => {
+                  await adminUnblockSlot(slotId);
+                  showToast('success', 'Bloque liberado.');
+                }}
+                onRequestCalendarSync={queueCalendarSyncAction}
+                staffMembers={staffMembers}
+                accessRequests={accessRequests}
+                onRefreshTeam={handleRefreshTeam}
+                onSaveStaffDirect={async (payload) => {
+                  await saveStaffMember(payload);
+                  showToast('success', 'Integrante guardado.');
+                  await handleRefreshTeam();
+                }}
+                onRemoveStaffDirect={async (email, unlinkSpecialtyId) => {
+                  const res = await removeStaffMember(email, unlinkSpecialtyId);
+                  showToast(
+                    'success',
+                    res.removedCompletely
+                      ? `Se revocó el acceso de ${email}.`
+                      : `Se desvinculó a ${email} de esta agenda (conserva acceso a sus otros médicos).`
+                  );
+                  await handleRefreshTeam();
+                }}
+                onSubmitAccessRequest={async (payload) => {
+                  await submitAccessRequest(payload);
+                  showToast('success', 'Solicitud enviada para aprobación del médico.');
+                  await handleRefreshTeam();
+                }}
+                onDecideAccessRequest={async (requestId, decision) => {
+                  await decideAccessRequest(requestId, decision);
+                  showToast('success', decision === 'approve' ? 'Cambio aprobado y aplicado.' : 'Solicitud rechazada.');
+                  await handleRefreshTeam();
+                }}
+                onCreateSpecialty={async (payload) => {
+                  await createSpecialty(payload);
+                  showToast('success', 'Nuevo doctor / especialidad agregado.');
+                  await handleRefreshTeam();
+                }}
+                onUpdateSpecialty={async (specialtyId, payload) => {
+                  const res = await updateSpecialty(specialtyId, payload);
+                  if (res.contact) {
+                    setSpecialtyContacts((prev) => ({
+                      ...prev,
+                      [specialtyId]: res.contact!,
+                    }));
+                  }
+                  showToast(
+                    'success',
+                    res.warning || 'Horario y contacto privado actualizados.'
+                  );
+                }}
+              />
+            </Suspense>
           </>
         )}
       </main>

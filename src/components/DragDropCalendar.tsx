@@ -609,7 +609,7 @@ export function DragDropCalendar({
                 <span className={`badge badge-${detailAppt.status}`}>{getStatusLabel(detailAppt.status)}</span>
                 {detailAppt.needsReschedule && <span className="badge badge-reschedule">Por reprogramar</span>}
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDetailApptId(null)}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDetailApptId(null)} aria-label="Cerrar detalle de cita">
                 <X size={18} />
               </button>
             </div>
