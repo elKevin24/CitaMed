@@ -1,11 +1,26 @@
 import type { AppointmentStatus, RecurrenceType } from '../types';
 
+const CLINIC_TIMEZONE = 'America/Guatemala';
+
 export function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: CLINIC_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function getClinicNowMinutes(): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: CLINIC_TIMEZONE,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const hh = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return hh * 60 + mm;
 }
 
 export function addDaysIso(baseIso: string, days: number): string {
@@ -154,8 +169,7 @@ export function isPastSlot(iso: string, time: string): boolean {
   const today = getTodayIso();
   if (iso < today) return true;
   if (iso > today) return false;
-  const now = new Date();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowMin = getClinicNowMinutes();
   const [hh, mm] = time.split(':').map(Number);
   return hh * 60 + mm <= nowMin;
 }
